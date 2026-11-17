@@ -15,7 +15,7 @@ import {
   createTask, editTask, assignTask, updateTaskStatus, submitTask, requestRevision, forwardTaskToMotion,
   deleteTask, updateStratStatus, submitStrategicConcept, handoverStrategicTaskToGD,
   getComments, addComment, deleteComment, getInvolvedUserIds,
-  restoreTask, autoArchiveCompletedTasks, addTaskAttachment, removeTaskAttachment
+  restoreTask, archiveTask, assignOperatorToTask, updateTaskDueDate, autoArchiveCompletedTasks, addTaskAttachment, removeTaskAttachment
 } from '@/lib/supabase-store';
 import {
   DESIGN_STATUS_COLORS, DESIGN_STATUS_LABELS, DESIGN_KANBAN_COLUMNS,
@@ -25,8 +25,10 @@ import {
   STRATEGIC_KANBAN_COLUMNS, GD_MOCKUP_KANBAN_COLUMNS, GD_NON_MOCKUP_KANBAN_COLUMNS,
   StrategicKanbanStatus,
   PIPELINE_LABELS, PIPELINE_COLORS,
-  CAMPAIGN_NAMES, isValidCampaignName, normalizeCampaignName
+  CAMPAIGN_NAMES, isValidCampaignName, normalizeCampaignName,
+  GD_TARGET_DURATIONS
 } from '@/lib/constants';
+import { getDesignProductionTracking, formatFriendlyMinutes } from '@/lib/productivity-engine';
 import { formatDisplayDate, formatDisplayDateTime, cn, sanitizeUrl, getWeekOfMonth, getISOWeekNumber, getWeekRangeLabel, extractErrorMessage, canUserDeleteTask } from '@/lib/utils';
 import { TaskWithRelations, CreateTaskInput, AssignTaskInput, DesignStatus, TaskSource, ReasonCategory, Client, ContentType, User as UserType, StratStatus, TaskComment, PipelineType, WeekPartitionKey, WeekPartitionInfo, TaskAttachment, AttachmentSection } from '@/lib/types';
 import { filterTasksByPipeline, isMockupTask, canForwardToMotion, canUserManagePipeline, validateStageTransition, determineTaskPipeline } from '@/lib/pipeline-router';
@@ -47,6 +49,7 @@ import { RequestKanbanCard } from '@/components/request-kanban-card';
 import { RequestImageUpload } from '@/components/request-image-upload';
 import { useKanbanScroll } from '@/lib/use-kanban-scroll';
 import { KanbanScrollToolbar, KanbanFloatingArrows } from '@/components/kanban-scroll-toolbar';
+import { ModalPortal } from '@/components/modal-portal';
 
 type ViewMode = 'kanban' | 'weekly' | 'table';
 
@@ -266,6 +269,11 @@ function TasksPageContent() {
     setHandoverGDModalTaskId(taskId);
   }, []);
 
+  const [handoverOperatorModalTaskId, setHandoverOperatorModalTaskId] = useState<string | null>(null);
+  const handleOpenHandoverOperatorModal = useCallback((taskId: string) => {
+    setHandoverOperatorModalTaskId(taskId);
+  }, []);
+
   const setShowCreateModal = useCallback((show: boolean) => {
     if (show) openModal('CREATE');
     else handleCloseAnyModal();
@@ -467,6 +475,11 @@ function TasksPageContent() {
             alert('Hanya Strategic PIC, Requester, atau Lead yang dapat men-submit deck strategi.');
             return;
           }
+          if (task.status_strat === 'APPROVED') {
+            await updateStratStatus(task.id, 'REVIEW', user.id);
+            refreshTasks();
+            return;
+          }
           setShowStratSubmitModal({ taskId: task.id, targetAfterSubmit: null });
           return;
         } else if (normalizedTarget === 'REVISION') {
@@ -481,6 +494,34 @@ function TasksPageContent() {
         } else if (normalizedTarget === 'APPROVED') {
           await handleStrategicApprove(task);
         }
+        return;
+      }
+
+      // Weekly Column Drop (GD E-Commerce W1-W4): Reschedule due date to target week
+      if (['W1', 'W2', 'W3', 'W4'].includes(targetStatus)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'DESIGNER', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+          alert('Hanya Admin, Team Lead, Requester, Strategic PIC, atau Designer yang dapat mengubah jadwal mingguan.');
+          return;
+        }
+        if (task.status_design !== 'DESIGN_APPROVED' && task.status_design !== 'TASK_CLOSED') {
+          alert('Hanya request yang telah di-approve yang dapat dijadwalkan ke kolom Weekly (W1 - W4). Pastikan request berstatus Approve terlebih dahulu.');
+          return;
+        }
+        const now = new Date();
+        const baseYear = now.getFullYear();
+        const baseMonth = now.getMonth();
+        let targetDay = 7;
+        if (targetStatus === 'W1') targetDay = 7;
+        else if (targetStatus === 'W2') targetDay = 14;
+        else if (targetStatus === 'W3') targetDay = 21;
+        else if (targetStatus === 'W4') {
+          const lastDay = new Date(baseYear, baseMonth + 1, 0).getDate();
+          targetDay = Math.min(28, lastDay);
+        }
+
+        const newDate = new Date(Date.UTC(baseYear, baseMonth, targetDay, 17, 0, 0));
+        await updateTaskDueDate(task.id, newDate.toISOString(), user.id);
+        await refreshTasks();
         return;
       }
 
@@ -588,6 +629,30 @@ function TasksPageContent() {
     }
   };
 
+  const handleArchiveTask = useCallback(async (taskId: string) => {
+    if (!user) return;
+    try {
+      const res = await archiveTask(taskId, user.id);
+      if (res.success) {
+        if (res.task) {
+          const dt = res.task.approved_at || res.task.submission_date || res.task.updated_at || res.task.created_at;
+          if (dt) {
+            const d = new Date(dt);
+            if (!isNaN(d.getTime())) {
+              setArchiveYear(String(d.getFullYear()));
+              setArchiveMonth(String(d.getMonth() + 1));
+            }
+          }
+        }
+        await refreshTasks();
+      } else {
+        alert(`Gagal mengarsipkan card: ${res.message}`);
+      }
+    } catch (err: any) {
+      alert(`Error mengarsipkan task: ${err?.message || err}`);
+    }
+  }, [user, refreshTasks, setArchiveYear, setArchiveMonth]);
+
   useEffect(() => { 
     refreshTasks(); 
   }, [refreshTasks]);
@@ -634,7 +699,7 @@ function TasksPageContent() {
   }, [tasks]);
 
   const gdNonMockupActiveCount = useMemo(() => {
-    return filterTasksByPipeline(tasks, 'GD_NON_MOCKUP').filter(t => t.restored_at ? !t.is_archived : (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED')).length;
+    return filterTasksByPipeline(tasks, 'GD_NON_MOCKUP', { includeArchived: true }).filter(t => !t.is_archived).length;
   }, [tasks]);
 
   const motionActiveCount = useMemo(() => {
@@ -658,6 +723,9 @@ function TasksPageContent() {
   }, [activePipeline]);
 
   const pipelineTasks = useMemo(() => {
+    if (activePipeline === 'GD_NON_MOCKUP') {
+      return filterTasksByPipeline(tasks, activePipeline, { includeArchived: true }).filter(t => !t.is_archived);
+    }
     return filterTasksByPipeline(tasks, activePipeline);
   }, [tasks, activePipeline]);
 
@@ -715,6 +783,8 @@ function TasksPageContent() {
       if (activePipeline === 'STRATEGIC') {
         if (t.status_design === 'TASK_CLOSED' && !t.restored_at) return false;
         if ((Boolean(t.spawned_design_task_id) || tasks.some(st => st.source_strategic_task_id === t.id)) && !t.restored_at) return false;
+      } else if (activePipeline === 'GD_NON_MOCKUP') {
+        // In GD E-Commerce, approved & handed-over tasks remain on active board in Weekly (W1-W4) until archived
       } else {
         if ((t.status_design === 'TASK_CLOSED' || t.motion_readiness === 'READY_TO_ANIMATE' || Boolean(t.motion_task)) && !t.restored_at) return false;
       }
@@ -758,6 +828,7 @@ function TasksPageContent() {
 
   const kanbanColumnInfos = useMemo(() => {
     return currentColumns.map(col => {
+      const isWeekly = Boolean((col as any).isWeekly);
       const colTasks = filteredTasks.filter(t => {
         if (activePipeline === 'STRATEGIC') {
           if (col.status === 'STRAT_PENDING') return t.status_strat === 'PENDING';
@@ -769,11 +840,25 @@ function TasksPageContent() {
           }
           return false;
         }
+        if (isWeekly) {
+          if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
+            return false;
+          }
+          const dateStr = t.due_date || t.approved_at || t.updated_at || t.created_at;
+          if (!dateStr) return col.status === 'W1';
+          const d = new Date(dateStr);
+          if (isNaN(d.getTime())) return col.status === 'W1';
+          const day = d.getDate();
+          if (col.status === 'W1') return day >= 1 && day <= 7;
+          if (col.status === 'W2') return day >= 8 && day <= 14;
+          if (col.status === 'W3') return day >= 15 && day <= 21;
+          if (col.status === 'W4') return day >= 22;
+          return false;
+        }
         if (col.status === 'DESIGN_APPROVED') {
           if (activePipeline === 'GD_NON_MOCKUP') {
-            // GD E-Commerce Opsi B: Approved tasks move directly to Archived Tasks.
-            // Active Approved column remains empty unless explicitly restored
-            return Boolean(t.restored_at) && !t.is_archived && (t.status_design === 'DESIGN_APPROVED' || t.status_design === 'TASK_CLOSED');
+            // Once approved in GD E-Commerce, card does not stay in Approve column; it lives in Weekly (W1-W4)
+            return false;
           }
           return (t.status_design === 'DESIGN_APPROVED' || (t.status_design === 'TASK_CLOSED' && Boolean(t.restored_at)))
             && !t.motion_task && t.motion_readiness !== 'READY_TO_ANIMATE';
@@ -894,9 +979,9 @@ function TasksPageContent() {
   const accessibleApprovedTasks = useMemo(() => {
     if (!user) return [];
     let list = tasks.filter(t => {
-      if (t.restored_at) return false;
+      if (t.restored_at && !t.is_archived) return false;
       const isStrat = t.pipeline_type === 'STRATEGIC' || Boolean(t.requires_strategic_concept);
-      const isApprovedOrClosed = t.is_archived === true || t.status_design === 'DESIGN_APPROVED' || t.status_design === 'TASK_CLOSED' || (isStrat && t.status_strat === 'APPROVED');
+      const isApprovedOrClosed = t.is_archived === true || t.status_design === 'DESIGN_APPROVED' || t.status_design === 'TASK_CLOSED' || Boolean(t.operator_id) || Boolean(t.operator_status) || (isStrat && t.status_strat === 'APPROVED');
       if (!isApprovedOrClosed) return false;
       return determineTaskPipeline(t) === activePipeline;
     });
@@ -914,6 +999,32 @@ function TasksPageContent() {
     }
     return list;
   }, [tasks, user, activePipeline]);
+
+  // Auto-sync archiveMonth & archiveYear to latest approved task's period when switching to archive tab if current filter yields 0 items
+  useEffect(() => {
+    if (mainTab !== 'archive' || accessibleApprovedTasks.length === 0) return;
+    const hasMatchInSelectedPeriod = accessibleApprovedTasks.some(t => {
+      const dt = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+      const d = new Date(dt);
+      const yMatch = archiveYear === 'all' || String(d.getFullYear()) === archiveYear;
+      const mMatch = archiveMonth === 'all' || String(d.getMonth() + 1) === archiveMonth;
+      return yMatch && mMatch;
+    });
+    if (!hasMatchInSelectedPeriod) {
+      const sorted = [...accessibleApprovedTasks].sort((a, b) => {
+        const dateA = new Date(a.approved_at || a.submission_date || a.updated_at || a.created_at).getTime();
+        const dateB = new Date(b.approved_at || b.submission_date || b.updated_at || b.created_at).getTime();
+        return dateB - dateA;
+      });
+      const latestDt = sorted[0].approved_at || sorted[0].submission_date || sorted[0].updated_at || sorted[0].created_at;
+      const latestD = new Date(latestDt);
+      if (!isNaN(latestD.getTime())) {
+        setArchiveYear(String(latestD.getFullYear()));
+        setArchiveMonth(String(latestD.getMonth() + 1));
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mainTab, activePipeline, accessibleApprovedTasks.length]);
 
   // Available archive years
   const availableArchiveYears = useMemo(() => {
@@ -1241,15 +1352,11 @@ function TasksPageContent() {
 
           {/* View Mode Toggle: Kanban | Weekly | Table (Only in Active Pipeline view) */}
           {mainTab === 'active' && (
-            <div className="flex items-center bg-[var(--bg-secondary)] p-0.5 rounded-lg border border-[var(--border-primary)] shadow-xs">
+            <div className="segmented-control">
               <button
                 type="button"
                 onClick={() => setViewMode('kanban')}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-all ${
-                  viewMode === 'kanban'
-                    ? 'bg-[var(--accent-blue)] text-white shadow-xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
+                className={`segmented-btn ${viewMode === 'kanban' ? 'active' : ''}`}
                 title="Kanban Board View"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
@@ -1258,11 +1365,7 @@ function TasksPageContent() {
               <button
                 type="button"
                 onClick={() => setViewMode('weekly')}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-all ${
-                  viewMode === 'weekly'
-                    ? 'bg-[var(--accent-blue)] text-white shadow-xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
+                className={`segmented-btn ${viewMode === 'weekly' ? 'active' : ''}`}
                 title="Weekly Partition View (W1-W4)"
               >
                 <Calendar className="w-3.5 h-3.5" />
@@ -1271,15 +1374,11 @@ function TasksPageContent() {
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-all ${
-                  viewMode === 'table'
-                    ? 'bg-[var(--accent-blue)] text-white shadow-xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
+                className={`segmented-btn ${viewMode === 'table' ? 'active' : ''}`}
                 title="Table View"
               >
                 <List className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Table</span>
+                <span className="hidden sm:inline">Tabel</span>
               </button>
             </div>
           )}
@@ -1289,7 +1388,8 @@ function TasksPageContent() {
             <button
               type="button"
               onClick={handleExportCSV}
-              className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] border border-[var(--border-primary)] transition-colors shadow-xs"
+              className="btn-secondary"
+              style={{ height: '32px', padding: '0 10px' }}
               title="Export Filtered CSV"
             >
               <Download className="w-3.5 h-3.5" />
@@ -1301,7 +1401,8 @@ function TasksPageContent() {
             <button
               type="button"
               onClick={() => setShowCreateModal(true)}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 h-[32px] rounded-lg text-xs font-semibold bg-[var(--accent-blue)] text-white hover:bg-blue-600 transition-colors shadow-xs"
+              className="btn-primary"
+              style={{ height: '32px' }}
             >
               <Plus className="w-3.5 h-3.5" />
               <span>New Task</span>
@@ -1448,6 +1549,7 @@ function TasksPageContent() {
               style={{ minHeight: 'calc(100vh - 200px)' }}
             >
               {currentColumns.map(col => {
+                const isWeekly = Boolean((col as any).isWeekly);
                 const colTasks = filteredTasks.filter(t => {
                   if (activePipeline === 'STRATEGIC') {
                     if (col.status === 'STRAT_PENDING') {
@@ -1467,9 +1569,25 @@ function TasksPageContent() {
                     }
                     return false;
                   }
+                  if (isWeekly) {
+                    if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
+                      return false;
+                    }
+                    const dateStr = t.due_date || t.approved_at || t.updated_at || t.created_at;
+                    if (!dateStr) return col.status === 'W1';
+                    const d = new Date(dateStr);
+                    if (isNaN(d.getTime())) return col.status === 'W1';
+                    const day = d.getDate();
+                    if (col.status === 'W1') return day >= 1 && day <= 7;
+                    if (col.status === 'W2') return day >= 8 && day <= 14;
+                    if (col.status === 'W3') return day >= 15 && day <= 21;
+                    if (col.status === 'W4') return day >= 22;
+                    return false;
+                  }
                   if (col.status === 'DESIGN_APPROVED') {
                     if (activePipeline === 'GD_NON_MOCKUP') {
-                      return Boolean(t.restored_at) && !t.is_archived && (t.status_design === 'DESIGN_APPROVED' || t.status_design === 'TASK_CLOSED');
+                      // Once approved in GD E-Commerce, card does not stay in Approve column; it lives in Weekly (W1-W4)
+                      return false;
                     }
                     return (t.status_design === 'DESIGN_APPROVED' || (t.status_design === 'TASK_CLOSED' && Boolean(t.restored_at)))
                       && !t.motion_task && t.motion_readiness !== 'READY_TO_ANIMATE';
@@ -1485,18 +1603,37 @@ function TasksPageContent() {
                     onDragLeave={(e) => handleDragLeave(e, col.status)}
                     onDrop={(e) => handleDrop(e, col.status)}
                     className={`kanban-column flex-shrink-0 ${
-                      kanbanScroll.columnWidthMode === 'compact' ? 'w-[260px]' : 'w-[320px]'
+                      kanbanScroll.columnWidthMode === 'compact' ? 'w-[260px]' : 'w-[300px]'
                     } snap-center transition-all duration-200 flex flex-col ${
-                      isTargetOver ? 'ring-2 ring-[var(--accent-blue)] bg-[var(--bg-tertiary)]/60 shadow-lg scale-[1.01]' : ''
-                    }`}
+                      isTargetOver ? 'ring-2 ring-[var(--accent-focus)] bg-[var(--bg-subtle)] shadow-md scale-[1.01]' : ''
+                    } ${isWeekly ? 'border-l-2 border-l-purple-500/30' : ''}`}
                   >
-                    <div className="p-4 flex items-center justify-between sticky top-0 bg-[var(--bg-secondary)] z-10" style={{ borderBottom: '1px solid var(--border-secondary)', borderTopLeftRadius: '16px', borderTopRightRadius: '16px' }}>
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-3 h-3 rounded-full shadow-sm" style={{ background: col.color }} />
-                        <span className="text-sm font-bold text-[var(--text-primary)] tracking-wide">{col.label}</span>
+                    <div className="px-3.5 py-3 flex items-center justify-between sticky top-0 bg-[var(--bg-kanban)] z-10 border-b border-[var(--border-default)] rounded-t-[10px]">
+                      <div className="flex items-center gap-2">
+                        <div className="w-2 h-2 rounded-full" style={{ background: col.color }} />
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">{col.label}</span>
+                        {isWeekly && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold bg-[var(--status-submitted-bg)] text-[var(--status-submitted-text)]">
+                            Weekly
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-xs px-2.5 py-1 rounded-full font-medium" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }}>
+                        {col.status === 'DESIGN_APPROVED' && activePipeline === 'GD_NON_MOCKUP' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setMainTab('archive');
+                            }}
+                            className="text-[11px] font-semibold text-[var(--sem-success-text)] hover:underline flex items-center gap-1 transition-all cursor-pointer"
+                            title="Buka Halaman Arsip E-Commerce"
+                          >
+                            <span>Arsip</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        )}
+                        <span className="text-[11px] px-2 py-0.5 rounded font-mono font-semibold bg-[var(--bg-card)] border border-[var(--border-default)] text-[var(--text-secondary)]">
                           {colTasks.length}
                         </span>
                       </div>
@@ -1508,7 +1645,9 @@ function TasksPageContent() {
                         }`}>
                           <LayoutGrid className="w-8 h-8 mb-3" style={{ color: isTargetOver ? 'var(--accent-blue)' : 'var(--text-muted)' }} />
                           <p className="text-sm font-medium" style={{ color: isTargetOver ? 'var(--accent-blue)' : 'var(--text-secondary)' }}>
-                            {isTargetOver ? 'Lepas di sini untuk pindah status' : 'No active tasks'}
+                            {isTargetOver
+                              ? (isWeekly ? 'Lepas di sini untuk menjadwalkan ke minggu ini' : (col.status === 'DESIGN_APPROVED' ? 'Lepas di sini untuk Approve' : 'Lepas di sini untuk pindah status'))
+                              : (isWeekly ? 'Tidak ada task approved pada minggu ini' : (col.status === 'DESIGN_APPROVED' && activePipeline === 'GD_NON_MOCKUP' ? 'Tarik kartu ke sini untuk Approve' : 'No active tasks'))}
                           </p>
                         </div>
                       )}
@@ -1541,6 +1680,8 @@ function TasksPageContent() {
                             }}
                             onStratRevise={(taskId) => setShowRevisionModal({ taskId, stage: 'STRATEGIC' })}
                             onHandoverToGD={handleOpenHandoverGDModal}
+                            onHandoverToOperator={handleOpenHandoverOperatorModal}
+                            onArchive={handleArchiveTask}
                             onStartWork={async (taskId) => {
                               if (!user) return;
                               await updateTaskStatus(taskId, 'DESIGN_IN_PROGRESS', user.id);
@@ -1622,6 +1763,8 @@ function TasksPageContent() {
                       }}
                       onStratRevise={(taskId) => setShowRevisionModal({ taskId, stage: 'STRATEGIC' })}
                       onHandoverToGD={handleOpenHandoverGDModal}
+                      onHandoverToOperator={handleOpenHandoverOperatorModal}
+                      onArchive={handleArchiveTask}
                       onStartWork={async (taskId) => {
                         if (!user) return;
                         await updateTaskStatus(taskId, 'DESIGN_IN_PROGRESS', user.id);
@@ -1703,6 +1846,8 @@ function TasksPageContent() {
                           }}
                           onStratRevise={(taskId) => setShowRevisionModal({ taskId, stage: 'STRATEGIC' })}
                           onHandoverToGD={handleOpenHandoverGDModal}
+                          onHandoverToOperator={handleOpenHandoverOperatorModal}
+                          onArchive={handleArchiveTask}
                           onStartWork={async (taskId) => {
                             if (!user) return;
                             await updateTaskStatus(taskId, 'DESIGN_IN_PROGRESS', user.id);
@@ -1750,8 +1895,8 @@ function TasksPageContent() {
                     <th>Source</th>
                     <th>Qty</th>
                     <th>Designer</th>
-                    <th>Difficulty</th>
-                    <th>Status</th>
+                    <th>Difficulty &amp; Target</th>
+                    <th>Status &amp; Waktu</th>
                     <th>Due Date</th>
                     <th>Actions</th>
                   </>
@@ -1760,8 +1905,9 @@ function TasksPageContent() {
                     <th>Content</th>
                     <th>Deck Strategi</th>
                     <th>Designer</th>
+                    <th>Difficulty &amp; Target</th>
                     <th>Motion Ready</th>
-                    <th>Status</th>
+                    <th>Status &amp; Waktu</th>
                     <th>Due Date</th>
                     <th>Actions</th>
                   </>
@@ -1896,10 +2042,31 @@ function TasksPageContent() {
                       </td>
                       <td>
                         {task.design_difficulty ? (
-                          <span className={`badge text-[10px] ${DIFFICULTY_COLORS[task.design_difficulty]}`}>{DIFFICULTY_LABELS[task.design_difficulty]}</span>
-                        ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                          <div className="flex flex-col gap-0.5">
+                            <span className={`badge text-[10px] ${DIFFICULTY_COLORS[task.design_difficulty]}`}>{DIFFICULTY_LABELS[task.design_difficulty]}</span>
+                            <span className="text-[10px] text-[var(--text-muted)] font-medium">Target: {GD_TARGET_DURATIONS[task.design_difficulty]?.label || '1 jam'}</span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="badge text-[10px] bg-slate-500/10 text-slate-300">LOW</span>
+                            <span className="text-[10px] text-[var(--text-muted)] font-medium">Target: 30 menit</span>
+                          </div>
+                        )}
                       </td>
-                      <td><span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>{DESIGN_STATUS_LABELS[task.status_design]}</span></td>
+                      <td>
+                        <div className="flex flex-col gap-0.5">
+                          <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>{DESIGN_STATUS_LABELS[task.status_design]}</span>
+                          {(() => {
+                            const trk = getDesignProductionTracking(task);
+                            if (!trk.is_assigned) return null;
+                            return (
+                              <span className={`text-[10px] font-semibold ${trk.is_over_target ? 'text-rose-400' : 'text-emerald-400'}`}>
+                                {trk.is_submitted ? `Submit: ${trk.duration_formatted}` : `Desain: ${trk.duration_formatted}`}
+                              </span>
+                            );
+                          })()}
+                        </div>
+                      </td>
                       <td className="text-sm text-[var(--text-secondary)]">{formatDisplayDate(task.due_date)}</td>
                       <td>
                         <div className="flex items-center gap-1">
@@ -1962,6 +2129,19 @@ function TasksPageContent() {
                         {task.design_pic_name || '—'}
                       </td>
                       <td>
+                        {task.design_difficulty ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span className={`badge text-[10px] ${DIFFICULTY_COLORS[task.design_difficulty]}`}>{DIFFICULTY_LABELS[task.design_difficulty]}</span>
+                            <span className="text-[10px] text-[var(--text-muted)] font-medium">Target: {GD_TARGET_DURATIONS[task.design_difficulty]?.label || '1 jam'}</span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="badge text-[10px] bg-slate-500/10 text-slate-300">LOW</span>
+                            <span className="text-[10px] text-[var(--text-muted)] font-medium">Target: 30 menit</span>
+                          </div>
+                        )}
+                      </td>
+                      <td>
                         {task.motion_readiness === 'READY_TO_ANIMATE' ? (
                           <span className="badge bg-pink-500/20 text-pink-300 border-pink-500/30">Ready Motion</span>
                         ) : task.motion_task ? (
@@ -1970,7 +2150,20 @@ function TasksPageContent() {
                           <span className="text-xs text-[var(--text-muted)]">-</span>
                         )}
                       </td>
-                      <td><span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>{DESIGN_STATUS_LABELS[task.status_design]}</span></td>
+                      <td>
+                        <div className="flex flex-col gap-0.5">
+                          <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>{DESIGN_STATUS_LABELS[task.status_design]}</span>
+                          {(() => {
+                            const trk = getDesignProductionTracking(task);
+                            if (!trk.is_assigned) return null;
+                            return (
+                              <span className={`text-[10px] font-semibold ${trk.is_over_target ? 'text-rose-400' : 'text-emerald-400'}`}>
+                                {trk.is_submitted ? `Submit: ${trk.duration_formatted}` : `Desain: ${trk.duration_formatted}`}
+                              </span>
+                            );
+                          })()}
+                        </div>
+                      </td>
                       <td className="text-sm text-[var(--text-secondary)]">{formatDisplayDate(task.due_date)}</td>
                       <td>
                         <div className="flex items-center gap-1">
@@ -2270,6 +2463,7 @@ function TasksPageContent() {
                   }}
                   className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer pr-2"
                 >
+                  <option value="all">Semua Tahun</option>
                   {availableArchiveYears.map(y => (
                     <option key={y} value={y}>{y}</option>
                   ))}
@@ -2288,6 +2482,7 @@ function TasksPageContent() {
                   }}
                   className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer pr-2"
                 >
+                  <option value="all">Semua Bulan</option>
                   {MONTH_NAMES_ID.map((mName, idx) => (
                     <option key={idx + 1} value={String(idx + 1)}>{mName}</option>
                   ))}
@@ -2734,205 +2929,224 @@ function TasksPageContent() {
         </div>
       )}
 
-      {/* CREATE / EDIT TASK MODAL */}
-      {showCreateModal && (
-        <TaskFormModal
-          onClose={() => { setShowCreateModal(false); refreshTasks(); }}
-          userId={user.id}
-          userRole={user.role_name}
-          clients={clients}
-          contentTypes={contentTypes}
-          stratUsers={allUsers.filter(u => ['STRATEGIC_PIC', 'TEAM_LEAD'].includes(u.role_name))}
-          designers={allUsers.filter(u => ['DESIGNER', 'TEAM_LEAD'].includes(u.role_name))}
-          activePipeline={activePipeline}
-        />
-      )}
-      {showEditModal && (
-        <TaskFormModal
-          onClose={() => { setShowEditModal(null); refreshTasks(); }}
-          userId={user.id}
-          userRole={user.role_name}
-          editTaskId={showEditModal}
-          taskToEdit={tasks.find(t => t.id === showEditModal)}
-          clients={clients}
-          contentTypes={contentTypes}
-          stratUsers={allUsers.filter(u => ['STRATEGIC_PIC', 'TEAM_LEAD'].includes(u.role_name))}
-          designers={allUsers.filter(u => ['DESIGNER', 'TEAM_LEAD'].includes(u.role_name))}
-          activePipeline={activePipeline}
-        />
-      )}
-      {/* ASSIGN MODAL */}
-      {showAssignModal && (
-        <AssignModal
-          taskId={showAssignModal}
-          task={tasks.find(t => t.id === showAssignModal)}
-          onClose={() => { setShowAssignModal(null); refreshTasks(); }}
-          userId={user.id}
-          userRole={user.role_name}
-          designers={allUsers.filter(u => ['DESIGNER', 'TEAM_LEAD'].includes(u.role_name) && u.daily_capacity_points > 0)}
-          stratUsers={allUsers.filter(u => ['STRATEGIC_PIC', 'TEAM_LEAD'].includes(u.role_name))}
-        />
-      )}
-      {/* DETAIL MODAL */}
-      {showDetailModal && (
-        <TaskDetailModal 
-          task={tasks.find(t => t.id === showDetailModal)} 
-          allTasks={tasks}
-          initialTab={modalInitialTab}
-          onClose={handleCloseAnyModal} 
-          user={user} 
-          onRefresh={refreshTasks} 
-          onAssign={() => { if (showDetailModal) switchModal('ASSIGN', { taskId: showDetailModal }); }}
-          onSubmit={() => { if (showDetailModal) switchModal('SUBMIT', { taskId: showDetailModal }); }}
-          onSubmitStrat={() => { if (showDetailModal) switchModal('STRAT_SUBMIT', { taskId: showDetailModal }); }}
-          onRevise={(stage = 'DESIGN') => { if (showDetailModal) switchModal('REVISION', { taskId: showDetailModal, stage }); }}
-          onEdit={() => { if (showDetailModal) switchModal('EDIT', { taskId: showDetailModal }); }}
-          onStratApprove={handleStrategicApprove}
-          onHandoverToGD={handleOpenHandoverGDModal}
-          onForwardToMotion={handleForwardTaskToMotion}
-          isForwardingMotion={forwardingMotionTaskId === showDetailModal}
-        />
-      )}
-      {/* REVISION MODAL */}
-      {showRevisionModal && (
-        <RevisionModal 
-          taskId={showRevisionModal.taskId} 
-          stage={showRevisionModal.stage}
-          task={tasks.find(t => t.id === showRevisionModal.taskId)}
-          onClose={handleCloseAnyModal} 
-          userId={user.id} 
-        />
-      )}
-      {/* SUBMIT MODAL */}
-      {showSubmitModal && (
-        <SubmitModal 
-          taskId={typeof showSubmitModal === 'string' ? showSubmitModal : showSubmitModal.taskId} 
-          task={tasks.find(t => t.id === (typeof showSubmitModal === 'string' ? showSubmitModal : showSubmitModal.taskId))}
-          targetAfterSubmit={typeof showSubmitModal === 'object' ? showSubmitModal?.targetAfterSubmit : null}
-          onRequestRevision={(tId) => {
-            switchModal('REVISION', { taskId: tId, stage: 'DESIGN' });
-          }}
-          onClose={handleCloseAnyModal} 
-          userId={user.id} 
-        />
-      )}
-      {/* STRATEGIC SUBMIT MODAL */}
-      {showStratSubmitModal && (
-        <SubmitStratModal
-          taskId={typeof showStratSubmitModal === 'string' ? showStratSubmitModal : showStratSubmitModal.taskId}
-          targetAfterSubmit={typeof showStratSubmitModal === 'object' ? showStratSubmitModal.targetAfterSubmit : null}
-          task={tasks.find(t => t.id === (typeof showStratSubmitModal === 'string' ? showStratSubmitModal : showStratSubmitModal.taskId))}
-          onClose={handleCloseAnyModal}
-          onSuccess={refreshTasks}
-          userId={user.id}
-        />
-      )}
+      {/* MODALS RENDERED AT ROOT BODY LEVEL (FULL VIEWPORT BLUR COVERAGE) */}
+      <ModalPortal>
+        {/* CREATE / EDIT TASK MODAL */}
+        {showCreateModal && (
+          <TaskFormModal
+            onClose={() => { setShowCreateModal(false); refreshTasks(); }}
+            userId={user.id}
+            userRole={user.role_name}
+            clients={clients}
+            contentTypes={contentTypes}
+            stratUsers={allUsers.filter(u => ['STRATEGIC_PIC', 'TEAM_LEAD'].includes(u.role_name))}
+            designers={allUsers.filter(u => ['DESIGNER', 'TEAM_LEAD'].includes(u.role_name))}
+            activePipeline={activePipeline}
+          />
+        )}
+        {showEditModal && (
+          <TaskFormModal
+            onClose={() => { setShowEditModal(null); refreshTasks(); }}
+            userId={user.id}
+            userRole={user.role_name}
+            editTaskId={showEditModal}
+            taskToEdit={tasks.find(t => t.id === showEditModal)}
+            clients={clients}
+            contentTypes={contentTypes}
+            stratUsers={allUsers.filter(u => ['STRATEGIC_PIC', 'TEAM_LEAD'].includes(u.role_name))}
+            designers={allUsers.filter(u => ['DESIGNER', 'TEAM_LEAD'].includes(u.role_name))}
+            activePipeline={activePipeline}
+          />
+        )}
+        {/* ASSIGN MODAL */}
+        {showAssignModal && (
+          <AssignModal
+            taskId={showAssignModal}
+            task={tasks.find(t => t.id === showAssignModal)}
+            onClose={() => { setShowAssignModal(null); refreshTasks(); }}
+            userId={user.id}
+            userRole={user.role_name}
+            designers={allUsers.filter(u => ['DESIGNER', 'TEAM_LEAD'].includes(u.role_name) && u.daily_capacity_points > 0)}
+            stratUsers={allUsers.filter(u => ['STRATEGIC_PIC', 'TEAM_LEAD'].includes(u.role_name))}
+          />
+        )}
+        {/* DETAIL MODAL */}
+        {showDetailModal && (
+          <TaskDetailModal 
+            task={tasks.find(t => t.id === showDetailModal)} 
+            allTasks={tasks}
+            initialTab={modalInitialTab}
+            onClose={handleCloseAnyModal} 
+            user={user} 
+            onRefresh={refreshTasks} 
+            onAssign={() => { if (showDetailModal) switchModal('ASSIGN', { taskId: showDetailModal }); }}
+            onSubmit={() => { if (showDetailModal) switchModal('SUBMIT', { taskId: showDetailModal }); }}
+            onSubmitStrat={() => { if (showDetailModal) switchModal('STRAT_SUBMIT', { taskId: showDetailModal }); }}
+            onRevise={(stage = 'DESIGN') => { if (showDetailModal) switchModal('REVISION', { taskId: showDetailModal, stage }); }}
+            onEdit={() => { if (showDetailModal) switchModal('EDIT', { taskId: showDetailModal }); }}
+            onStratApprove={handleStrategicApprove}
+            onHandoverToGD={handleOpenHandoverGDModal}
+            onHandoverToOperator={handleOpenHandoverOperatorModal}
+            onArchive={handleArchiveTask}
+            onForwardToMotion={handleForwardTaskToMotion}
+            isForwardingMotion={forwardingMotionTaskId === showDetailModal}
+          />
+        )}
+        {/* REVISION MODAL */}
+        {showRevisionModal && (
+          <RevisionModal 
+            taskId={showRevisionModal.taskId} 
+            stage={showRevisionModal.stage}
+            task={tasks.find(t => t.id === showRevisionModal.taskId)}
+            onClose={handleCloseAnyModal} 
+            userId={user.id} 
+          />
+        )}
+        {/* SUBMIT MODAL */}
+        {showSubmitModal && (
+          <SubmitModal 
+            taskId={typeof showSubmitModal === 'string' ? showSubmitModal : showSubmitModal.taskId} 
+            task={tasks.find(t => t.id === (typeof showSubmitModal === 'string' ? showSubmitModal : showSubmitModal.taskId))}
+            targetAfterSubmit={typeof showSubmitModal === 'object' ? showSubmitModal?.targetAfterSubmit : null}
+            onRequestRevision={(tId) => {
+              switchModal('REVISION', { taskId: tId, stage: 'DESIGN' });
+            }}
+            onClose={handleCloseAnyModal} 
+            userId={user.id} 
+          />
+        )}
+        {/* STRATEGIC SUBMIT MODAL */}
+        {showStratSubmitModal && (
+          <SubmitStratModal
+            taskId={typeof showStratSubmitModal === 'string' ? showStratSubmitModal : showStratSubmitModal.taskId}
+            targetAfterSubmit={typeof showStratSubmitModal === 'object' ? showStratSubmitModal.targetAfterSubmit : null}
+            task={tasks.find(t => t.id === (typeof showStratSubmitModal === 'string' ? showStratSubmitModal : showStratSubmitModal.taskId))}
+            onClose={handleCloseAnyModal}
+            onSuccess={refreshTasks}
+            userId={user.id}
+          />
+        )}
 
-      {/* HANDOVER STRATEGIC TO GD MODAL */}
-      {handoverGDModalTaskId && (
-        <HandoverToGDModal
-          task={tasks.find(t => t.id === handoverGDModalTaskId)!}
-          onClose={() => setHandoverGDModalTaskId(null)}
-          userId={user.id}
-          userRole={user.role_name}
-          designers={allUsers.filter(u => u.is_active && ['DESIGNER', 'TEAM_LEAD', 'ADMIN'].includes(u.role_name))}
-          onSuccess={async () => {
-            await refreshTasks();
-          }}
-          onNavigateToGD={(targetPipeline) => {
-            setHandoverGDModalTaskId(null);
-            handleSwitchPipeline(targetPipeline);
-          }}
-        />
-      )}
+        {/* HANDOVER STRATEGIC TO GD MODAL */}
+        {handoverGDModalTaskId && (
+          <HandoverToGDModal
+            task={tasks.find(t => t.id === handoverGDModalTaskId)!}
+            onClose={() => setHandoverGDModalTaskId(null)}
+            userId={user.id}
+            userRole={user.role_name}
+            designers={allUsers.filter(u => u.is_active && ['DESIGNER', 'TEAM_LEAD', 'ADMIN'].includes(u.role_name))}
+            onSuccess={async () => {
+              await refreshTasks();
+            }}
+            onNavigateToGD={(targetPipeline) => {
+              setHandoverGDModalTaskId(null);
+              handleSwitchPipeline(targetPipeline);
+            }}
+          />
+        )}
 
-      {/* STRATEGIC FORWARDING SUCCESS MODAL */}
-      {strategicForwardModal && strategicForwardModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-5 animate-in zoom-in-95 duration-200">
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                <Sparkles className="w-6 h-6 text-emerald-400" />
-              </div>
-              <div className="flex-1">
-                <h3 className="text-base font-bold text-[var(--text-primary)]">
-                  Request berhasil dikirim ke Graphic Design
-                </h3>
-                <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
-                  Request telah disetujui dan diteruskan ke pipeline Graphic Design sesuai kategori pekerjaan.
-                </p>
-              </div>
-              <button
-                onClick={() => setStrategicForwardModal(null)}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 rounded-lg hover:bg-[var(--bg-tertiary)] transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+        {/* HANDOVER E-COMMERCE TO OPERATOR MODAL */}
+        {handoverOperatorModalTaskId && (
+          <HandoverToOperatorModal
+            task={tasks.find(t => t.id === handoverOperatorModalTaskId)!}
+            operators={allUsers.filter(u => u.is_active && ['OPERATOR', 'ADMIN', 'TEAM_LEAD'].includes(u.role_name))}
+            userId={user.id}
+            onClose={() => setHandoverOperatorModalTaskId(null)}
+            onSuccess={async () => {
+              setHandoverOperatorModalTaskId(null);
+              await refreshTasks();
+            }}
+          />
+        )}
 
-            <div className="p-4 bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl space-y-2.5 text-xs">
-              <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
-                <span className="text-[var(--text-muted)]">Nama Request:</span>
-                <span className="font-semibold text-[var(--text-primary)] max-w-[200px] truncate text-right">
-                  {strategicForwardModal.requestName}
-                </span>
+        {/* STRATEGIC FORWARDING SUCCESS MODAL */}
+        {strategicForwardModal && strategicForwardModal.isOpen && (
+          <div className="modal-overlay" style={{ padding: '16px' }} onClick={() => setStrategicForwardModal(null)}>
+            <div className="bg-[var(--bg-card)] border border-[var(--border-primary)] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-5 animate-in zoom-in-95 duration-200" onClick={e => e.stopPropagation()}>
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-6 h-6 text-emerald-400" />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-base font-bold text-[var(--text-primary)]">
+                    Request berhasil dikirim ke Graphic Design
+                  </h3>
+                  <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
+                    Request telah disetujui dan diteruskan ke pipeline Graphic Design sesuai kategori pekerjaan.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setStrategicForwardModal(null)}
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 rounded-lg hover:bg-[var(--bg-tertiary)] transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
-                <span className="text-[var(--text-muted)]">Kode Request:</span>
-                <span className="font-mono font-bold text-cyan-400">
-                  {strategicForwardModal.taskCode}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
-                <span className="text-[var(--text-muted)]">Brand / Client:</span>
-                <span className="font-medium text-[var(--text-primary)]">
-                  {strategicForwardModal.brandName}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
-                <span className="text-[var(--text-muted)]">Kategori Pekerjaan:</span>
-                <span className="font-medium text-[var(--text-secondary)]">
-                  {strategicForwardModal.category}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
-                <span className="text-[var(--text-muted)]">Pipeline Tujuan:</span>
-                <span className="px-2 py-0.5 rounded font-bold text-xs bg-purple-500/10 text-purple-300 border border-purple-500/20">
-                  {strategicForwardModal.targetPipelineLabel}
-                </span>
-              </div>
-              <div className="flex items-center justify-between py-1">
-                <span className="text-[var(--text-muted)]">Status Terbaru:</span>
-                <span className="px-2 py-0.5 rounded font-bold text-[11px] bg-orange-500/10 text-orange-400 border border-orange-500/20">
-                  {strategicForwardModal.newStatus}
-                </span>
-              </div>
-            </div>
 
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setStrategicForwardModal(null)}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] transition-all cursor-pointer"
-              >
-                Mengerti
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = strategicForwardModal.targetPipeline;
-                  setStrategicForwardModal(null);
-                  handleSwitchPipeline(target);
-                }}
-                className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--accent-blue)] text-white shadow-sm hover:opacity-95 transition-all cursor-pointer"
-              >
-                <span>Lihat Pipeline</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              <div className="p-4 bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-xl space-y-2.5 text-xs">
+                <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
+                  <span className="text-[var(--text-muted)]">Nama Request:</span>
+                  <span className="font-semibold text-[var(--text-primary)] max-w-[200px] truncate text-right">
+                    {strategicForwardModal.requestName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
+                  <span className="text-[var(--text-muted)]">Kode Request:</span>
+                  <span className="font-mono font-bold text-cyan-400">
+                    {strategicForwardModal.taskCode}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
+                  <span className="text-[var(--text-muted)]">Brand / Client:</span>
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {strategicForwardModal.brandName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
+                  <span className="text-[var(--text-muted)]">Kategori Pekerjaan:</span>
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    {strategicForwardModal.category}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-[var(--border-secondary)]">
+                  <span className="text-[var(--text-muted)]">Pipeline Tujuan:</span>
+                  <span className="px-2 py-0.5 rounded font-bold text-xs bg-purple-500/10 text-purple-300 border border-purple-500/20">
+                    {strategicForwardModal.targetPipelineLabel}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1">
+                  <span className="text-[var(--text-muted)]">Status Terbaru:</span>
+                  <span className="px-2 py-0.5 rounded font-bold text-[11px] bg-orange-500/10 text-orange-400 border border-orange-500/20">
+                    {strategicForwardModal.newStatus}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setStrategicForwardModal(null)}
+                  className="px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] transition-all cursor-pointer"
+                >
+                  Mengerti
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = strategicForwardModal.targetPipeline;
+                    setStrategicForwardModal(null);
+                    handleSwitchPipeline(target);
+                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--accent-blue)] text-white shadow-sm hover:opacity-95 transition-all cursor-pointer"
+                >
+                  <span>Lihat Pipeline</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalPortal>
     </div>
   );
 }
@@ -3125,6 +3339,7 @@ function TaskFormModal({
       : (isNonMockupPipeline ? 'ECOMMERCE' : (taskToEdit?.task_source || defaultTaskSource)),
     is_mockup: isStrategicPipeline ? !isInitialStratEcom : (isMockupPipeline ? true : (taskToEdit?.is_mockup ?? false)),
     platform: taskToEdit?.platform || 'TIKTOK', 
+    design_difficulty: taskToEdit?.design_difficulty || 'LOW',
     req_qty: taskToEdit?.req_qty || 1, 
     req_date: taskToEdit?.req_date ? taskToEdit.req_date.substring(0, 10) : new Date().toISOString().split('T')[0],
     due_date: taskToEdit?.due_date ? taskToEdit.due_date.substring(0, 10) : '', 
@@ -3164,6 +3379,7 @@ function TaskFormModal({
           : (isMockupPipeline ? 'ORCA' : (isNonMockupPipeline ? 'ECOMMERCE' : (taskToEdit.task_source || prev.task_source))),
         is_mockup: isStrategicPipeline ? !isTaskStratEcom : (isMockupPipeline ? true : (taskToEdit.is_mockup ?? prev.is_mockup)),
         platform: taskToEdit.platform || prev.platform,
+        design_difficulty: taskToEdit.design_difficulty || prev.design_difficulty || 'LOW',
         req_qty: taskToEdit.req_qty || prev.req_qty,
         req_date: taskToEdit.req_date ? taskToEdit.req_date.substring(0, 10) : prev.req_date,
         due_date: taskToEdit.due_date ? taskToEdit.due_date.substring(0, 10) : prev.due_date,
@@ -3247,8 +3463,8 @@ function TaskFormModal({
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={e => e.stopPropagation()}>
-        <div className="px-4 py-3 flex items-center justify-between" style={{ borderBottom: '1px solid var(--border-primary)' }}>
+      <div className="modal-content max-w-2xl max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="px-4 py-3 flex items-center justify-between shrink-0" style={{ borderBottom: '1px solid var(--border-primary)' }}>
           <div className="flex items-center gap-2.5">
             <h2 className="text-base font-bold text-[var(--text-primary)]">
               {editTaskId ? 'Edit Task Request' : 'Create New Task'}
@@ -3258,7 +3474,8 @@ function TaskFormModal({
           <button onClick={onClose} className="btn-ghost p-1"><X className="w-4 h-4" /></button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-3">
+        <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div className="p-4 space-y-3 overflow-y-auto flex-1 min-h-0">
           {/* Validation Error Banner */}
           {validationError && (
             <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
@@ -3419,6 +3636,30 @@ function TaskFormModal({
             </div>
           </div>
 
+          {/* Design Difficulty Selection for GD Mockup & GD Non-Mockup Pipelines */}
+          {!isStrategicPipeline && (
+            <div className="p-3 rounded-lg space-y-1.5 bg-[var(--bg-tertiary)] border border-[var(--border-secondary)]">
+              <div className="flex items-center justify-between">
+                <label className="label mb-0 font-bold text-xs text-[var(--text-primary)]">
+                  Tingkat Kesulitan Desain (Design Difficulty) &amp; Target Waktu *
+                </label>
+                <span className="text-[10px] text-cyan-400 font-medium">Assigned &rarr; Submit</span>
+              </div>
+              <select
+                className="select h-8 py-1 text-xs w-full"
+                value={form.design_difficulty || 'LOW'}
+                onChange={e => setForm({ ...form, design_difficulty: e.target.value as any })}
+              >
+                <option value="LOW">Low - Target: 30 menit (2.5 pts)</option>
+                <option value="MEDIUM">Medium - Target: 1 jam (3.5 pts)</option>
+                <option value="HIGH">High - Target: 2 jam (4.5 pts)</option>
+              </select>
+              <p className="text-[10px] text-[var(--text-muted)] m-0">
+                Waktu pengerjaan GD dihitung mulai dari tiket ditugaskan hingga disubmit desainer.
+              </p>
+            </div>
+          )}
+
           {/* STRATEGIC PIPELINE PIC SECTION (Mandatory for Strategic; Hidden for GD Mockup & GD Non-Mockup) */}
           {isStrategicPipeline && (
             <div className="p-3 rounded-lg space-y-2" style={{ background: 'rgba(147, 51, 234, 0.05)', border: '1px solid rgba(147, 51, 234, 0.22)' }}>
@@ -3531,8 +3772,9 @@ function TaskFormModal({
               />
             </RequestImageUpload>
           </div>
+          </div>
 
-          <div className="flex justify-end gap-2 pt-2.5 border-t border-[var(--border-secondary)]">
+          <div className="sticky bottom-0 bg-[var(--bg-secondary)] flex justify-end gap-2 p-3 border-t border-[var(--border-secondary)] shrink-0 z-10">
             <button type="button" onClick={onClose} className="h-8 px-3 rounded-lg text-xs font-semibold btn-secondary">Cancel</button>
             <button type="submit" className="h-8 px-3.5 rounded-lg text-xs font-semibold btn-primary inline-flex items-center gap-1.5" disabled={submitting}>
               {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
@@ -3542,6 +3784,73 @@ function TaskFormModal({
         </form>
       </div>
     </motion.div>
+  );
+}
+
+// ===================== HANDOVER E-COMMERCE TO OPERATOR MODAL =====================
+function HandoverToOperatorModal({
+  task,
+  operators,
+  userId,
+  onClose,
+  onSuccess
+}: {
+  task?: TaskWithRelations;
+  operators: UserType[];
+  userId: string;
+  onClose: () => void;
+  onSuccess: () => Promise<void> | void;
+}) {
+  const [operatorId, setOperatorId] = useState(task?.operator_id || operators[0]?.id || '');
+  const [submitting, setSubmitting] = useState(false);
+
+  if (!task) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!operatorId) return;
+    setSubmitting(true);
+    try {
+      await assignOperatorToTask(task.id, operatorId, userId);
+      await onSuccess();
+    } catch (err: any) {
+      alert(`Gagal handover ke Operator: ${err?.message || err}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-content max-w-sm w-full" onClick={e => e.stopPropagation()}>
+        <div className="p-5 flex items-center justify-between" style={{ borderBottom: '1px solid var(--border-primary)' }}>
+          <div>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">Handover to Operator</h2>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">{task.task_code} · {task.client_name}</p>
+          </div>
+          <button onClick={onClose} className="btn-ghost p-1"><X className="w-5 h-5" /></button>
+        </div>
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <div>
+            <label className="label text-xs">Pilih Operator</label>
+            <select required className="select w-full" value={operatorId} onChange={e => setOperatorId(e.target.value)}>
+              {operators.map(op => (
+                <option key={op.id} value={op.id} className="bg-[var(--bg-secondary)]">
+                  {op.full_name} ({op.role_name})
+                </option>
+              ))}
+              {operators.length === 0 && <option value="" disabled>Tidak ada Operator tersedia</option>}
+            </select>
+          </div>
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button type="button" onClick={onClose} className="btn-secondary text-xs">Batal</button>
+            <button type="submit" disabled={submitting} className="btn-primary text-xs">
+              {submitting ? 'Memproses...' : 'Alihkan ke Operator (Handover)'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 
@@ -3777,16 +4086,16 @@ function HandoverToGDModal({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="label mb-1 text-xs font-semibold text-[var(--text-primary)]">
-                    Difficulty Desain
+                    Difficulty Desain &amp; Target Waktu
                   </label>
                   <select
                     value={difficulty}
                     onChange={e => setDifficulty(e.target.value as any)}
                     className="select h-9 text-xs w-full"
                   >
-                    <option value="LOW">Low (1 pt)</option>
-                    <option value="MEDIUM">Medium (2 pts)</option>
-                    <option value="HIGH">High (3 pts)</option>
+                    <option value="LOW">Low - Target: 30 menit (2.5 pts)</option>
+                    <option value="MEDIUM">Medium - Target: 1 jam (3.5 pts)</option>
+                    <option value="HIGH">High - Target: 2 jam (4.5 pts)</option>
                   </select>
                 </div>
 
@@ -3949,12 +4258,18 @@ function AssignModal({
 
           {/* Design Difficulty */}
           <div>
-            <label className="label mb-1 text-xs font-semibold">Design Difficulty *</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="label mb-0 text-xs font-semibold">Design Difficulty &amp; Target Waktu *</label>
+              <span className="text-[10px] text-cyan-400 font-medium">Assigned &rarr; Submit</span>
+            </div>
             <select className="select h-8 py-1 text-xs" value={difficulty} onChange={e => setDifficulty(e.target.value as 'LOW' | 'MEDIUM' | 'HIGH')}>
-              <option value="LOW">Low (2.5 pts)</option>
-              <option value="MEDIUM">Medium (3.5 pts)</option>
-              <option value="HIGH">High (4.5 pts)</option>
+              <option value="LOW">Low - Target: 30 menit (2.5 pts)</option>
+              <option value="MEDIUM">Medium - Target: 1 jam (3.5 pts)</option>
+              <option value="HIGH">High - Target: 2 jam (4.5 pts)</option>
             </select>
+            <p className="text-[10px] text-[var(--text-muted)] mt-1">
+              Standar pengerjaan mockup &amp; e-commerce dari saat ditugaskan hingga disubmit desainer.
+            </p>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-secondary)]">
             <button type="button" onClick={onClose} className="h-8 px-3 rounded-lg text-xs font-semibold btn-secondary">Cancel</button>
@@ -4299,11 +4614,12 @@ function RevisionModal({
 
 // ===================== TASK DETAIL MODAL (WITH CHAT & DISCUSSION) =====================
 function TaskDetailModal({ 
-  task, allTasks = [], onClose, user, onRefresh, onAssign, onSubmit, onRevise, onEdit, onSubmitStrat, onStratApprove, onHandoverToGD, onForwardToMotion, isForwardingMotion = false, initialTab = 'details'
+  task, allTasks = [], onClose, user, onRefresh, onAssign, onSubmit, onRevise, onEdit, onSubmitStrat, onStratApprove, onHandoverToGD, onHandoverToOperator, onArchive, onForwardToMotion, isForwardingMotion = false, initialTab = 'details'
 }: { 
   task?: TaskWithRelations | null; allTasks?: TaskWithRelations[]; onClose: () => void; user: UserType; onRefresh: () => void;
   onAssign?: () => void; onSubmit?: () => void; onRevise?: (stage?: 'STRATEGIC' | 'DESIGN') => void; onEdit?: () => void;
-  onSubmitStrat?: () => void; onStratApprove?: (task: TaskWithRelations) => void; onHandoverToGD?: (taskId: string) => void; initialTab?: 'details' | 'chat';
+  onSubmitStrat?: () => void; onStratApprove?: (task: TaskWithRelations) => void; onHandoverToGD?: (taskId: string) => void;
+  onHandoverToOperator?: (taskId: string) => void; onArchive?: (taskId: string) => void; initialTab?: 'details' | 'chat';
   onForwardToMotion?: (taskId: string, requireConfirmation?: boolean) => Promise<boolean>; isForwardingMotion?: boolean;
 }) {
   const [copiedLink, setCopiedLink] = useState(false);
@@ -4811,6 +5127,48 @@ function TaskDetailModal({
               ) : null
             )}
 
+            {/* E-Commerce Handover to Operator & Archive Section */}
+            {task.pipeline_type === 'GD_NON_MOCKUP' && (task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED') && !task.is_archived && (
+              <div className="p-2.5 rounded-lg bg-cyan-500/5 border border-dashed border-cyan-500/30 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] text-cyan-400 font-bold uppercase tracking-wider block">Operator Handover & Archive</span>
+                  <p className="text-xs text-[var(--text-secondary)] m-0">
+                    {task.operator_id
+                      ? `Telah dialihkan ke Operator${task.operator_name ? `: ${task.operator_name}` : ''}.`
+                      : 'Desain E-Commerce telah disetujui. Dapat dialihkan ke Operator atau disimpan ke Arsip.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {onHandoverToOperator && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onHandoverToOperator(task.id);
+                      }}
+                      className="btn-primary h-7 px-2.5 text-xs font-semibold rounded-md inline-flex items-center gap-1"
+                    >
+                      <CheckCircle2 className="w-3 h-3" />
+                      {task.operator_id ? 'Ganti Operator' : 'Handover ke Operator'}
+                    </button>
+                  )}
+                  {onArchive && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onArchive(task.id);
+                        onClose();
+                      }}
+                      className="btn-secondary h-7 px-2.5 text-xs font-semibold rounded-md inline-flex items-center gap-1 text-emerald-400 border-emerald-500/30"
+                    >
+                      <Archive className="w-3 h-3" />
+                      Archive
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Revision History */}
             {task.revisions && task.revisions.length > 0 && (
               <div className="flex flex-col gap-1.5 pt-1">
@@ -5002,6 +5360,17 @@ function TaskDetailModal({
                     <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">
                       <CheckCircle2 className="w-3.5 h-3.5" /> Konsep Strategis Disetujui
                     </div>
+                    {(canManageStrat || (user.role_name === 'REQUESTER' && task.created_by === user.id)) && (
+                      <button 
+                        onClick={() => {
+                          onClose();
+                          onRevise?.('STRATEGIC');
+                        }} 
+                        className="h-8 px-3 rounded-lg text-xs font-semibold btn-secondary text-amber-500 border-amber-500/30 hover:bg-amber-500/10 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Request Revision
+                      </button>
+                    )}
                     {task.pipeline_type === 'STRATEGIC' && (
                       <button
                         type="button"

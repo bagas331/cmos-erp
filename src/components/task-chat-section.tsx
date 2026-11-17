@@ -98,8 +98,8 @@ export function TaskChatSection({
 
   const [chatError, setChatError] = useState<string | null>(null);
 
-  // Activity vs Comments Tab Filter (matching screen.png)
-  const [activityFilter, setActivityFilter] = useState<'all' | 'comments'>('all');
+  // Chat vs All Activity Tab Filter (Chat moved to left)
+  const [activityFilter, setActivityFilter] = useState<'all' | 'comments'>('comments');
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
 
   // Form input states
@@ -509,7 +509,32 @@ export function TaskChatSection({
     setChatError(null);
 
     try {
-      const updated = await editComment(commentId, user.id, editContent.trim());
+      const targetCmt = comments.find(c => c.id === commentId);
+      const updated = await editComment(
+        commentId,
+        user.id,
+        editContent.trim(),
+        targetCmt
+          ? {
+              task_id: targetCmt.task_id || taskId,
+              user_id: targetCmt.user_id,
+              user_name: targetCmt.user_name,
+              user_avatar: targetCmt.user_avatar,
+              user_role: targetCmt.user_role,
+              created_at: targetCmt.created_at,
+              attachment_url: targetCmt.attachment_url,
+              attachment_type: targetCmt.attachment_type,
+              attachment_name: targetCmt.attachment_name,
+              read_by: targetCmt.read_by,
+            }
+          : {
+              task_id: taskId,
+              user_id: user.id,
+              user_name: user.full_name,
+              user_avatar: user.avatar_initials,
+              user_role: user.role_name,
+            }
+      );
       setComments(prev => prev.map(c => c.id === commentId ? updated : c));
       setEditingCommentId(null);
       setEditContent('');
@@ -600,7 +625,7 @@ export function TaskChatSection({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)] m-0 truncate">
-                Comments &amp; Activity
+                Chat &amp; Activity
               </h3>
               <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300 shrink-0">
                 {comments.length}
@@ -609,8 +634,19 @@ export function TaskChatSection({
           </div>
         </div>
 
-        {/* Tab pill toggle: All Activity | Comments */}
+        {/* Tab pill toggle: Chat (left) | All Activity (right) */}
         <div className="flex items-center p-0.5 rounded-md bg-[var(--bg-tertiary)] border border-[var(--border-secondary)] text-[10.5px] font-medium shrink-0">
+          <button
+            type="button"
+            onClick={() => setActivityFilter('comments')}
+            className={`px-2 py-0.5 rounded transition-all cursor-pointer ${
+              activityFilter === 'comments'
+                ? 'bg-[var(--bg-card)] text-[var(--text-primary)] font-semibold shadow-xs'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            Chat
+          </button>
           <button
             type="button"
             onClick={() => setActivityFilter('all')}
@@ -621,17 +657,6 @@ export function TaskChatSection({
             }`}
           >
             All Activity
-          </button>
-          <button
-            type="button"
-            onClick={() => setActivityFilter('comments')}
-            className={`px-2 py-0.5 rounded transition-all cursor-pointer ${
-              activityFilter === 'comments'
-                ? 'bg-[var(--bg-card)] text-[var(--text-primary)] font-semibold shadow-xs'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            Comments
           </button>
         </div>
       </div>
@@ -1048,7 +1073,7 @@ export function TaskChatSection({
                   onSubmitForm();
                 }
               }}
-              placeholder="Tulis komentar atau sebut rekan tim dengan @..."
+              placeholder="Ketik pesan chat atau sebut rekan tim dengan @..."
               className="w-full text-xs p-2.5 bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none transition-all disabled:opacity-60"
             />
 

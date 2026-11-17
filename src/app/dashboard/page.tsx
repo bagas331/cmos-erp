@@ -5,14 +5,14 @@ import { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '@/lib/auth';
 import { usePersistedState } from '@/lib/use-persistent-state';
 import { getDashboardStats, getAllTasksWithRelations, getDesignerWorkloads } from '@/lib/supabase-store';
-import { isTaskActive, isTaskDone, isTaskArchived, matchesPeriod } from '@/lib/task-status';
+import { isTaskArchived, matchesPeriod } from '@/lib/task-status';
 import { DESIGN_STATUS_COLORS, DESIGN_STATUS_LABELS, EXCELLENCE_COLORS, EXCELLENCE_LABELS } from '@/lib/constants';
-import { formatDisplayDate, getMonthName, getInitials } from '@/lib/utils';
+import { formatDisplayDate, getMonthName, getInitials, getPriorityDetails, getDueDateSemanticStatus } from '@/lib/utils';
 import { DashboardStats, TaskWithRelations, DesignerWorkload, OperationalExcellence } from '@/lib/types';
 import Link from 'next/link';
 import {
   ClipboardList, AlertTriangle, CheckCircle2, Clock, Film,
-  TrendingUp, Users, Zap, ArrowRight, Target,
+  TrendingUp, Users, Zap, ArrowRight, Target, Plus,
   AlertCircle, Activity, ChevronRight, Calendar
 } from 'lucide-react';
 
@@ -73,9 +73,9 @@ export default function DashboardPage() {
 
   const getPeriodLabel = () => {
     let base = '';
-    if (filterMonth === 'all' && filterYear === 'all') base = 'All Time';
-    else if (filterMonth === 'all') base = `Year ${filterYear}`;
-    else if (filterYear === 'all') base = `${getMonthName(Number(filterMonth))} (All Years)`;
+    if (filterMonth === 'all' && filterYear === 'all') base = 'Semua Periode';
+    else if (filterMonth === 'all') base = `Tahun ${filterYear}`;
+    else if (filterYear === 'all') base = `${getMonthName(Number(filterMonth))} (Semua Tahun)`;
     else base = `${getMonthName(Number(filterMonth))} ${filterYear}`;
 
     if (filterWeek !== 'all') {
@@ -89,363 +89,537 @@ export default function DashboardPage() {
     return (
       <div className="flex items-center justify-center p-20 min-h-[60vh]">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-7 h-7 border-2 border-[var(--accent-blue)] border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs text-[var(--text-muted)]">Loading dashboard data...</p>
+          <div className="w-7 h-7 border-2 border-[var(--brand-primary)] border-t-transparent rounded-full animate-spin" />
+          <p className="text-xs text-[var(--text-muted)]">Memuat data ringkasan operasional...</p>
         </div>
       </div>
     );
   }
 
   const statCards = [
-    { label: 'Active Tasks', value: stats.active_tasks, icon: ClipboardList, color: 'var(--accent-blue)' },
-    { label: 'Unassigned', value: stats.unassigned_tasks, icon: AlertTriangle, color: 'var(--accent-orange)' },
-    { label: 'In Progress', value: stats.in_progress_tasks, icon: Activity, color: 'var(--accent-cyan)' },
-    { label: 'Completed', value: stats.completed_tasks, icon: CheckCircle2, color: 'var(--accent-emerald)' },
-    { label: 'Motion Queue', value: stats.motion_queue, icon: Film, color: 'var(--accent-purple)' },
-    { label: 'This Period', value: stats.total_tasks_this_month, icon: Target, color: 'var(--accent-amber)' },
+    {
+      label: 'Active Tasks',
+      value: stats.active_tasks,
+      delta: `${stats.in_progress_tasks} sedang dikerjakan`,
+      deltaColor: 'var(--text-secondary)',
+      icon: ClipboardList
+    },
+    {
+      label: 'Unassigned',
+      value: stats.unassigned_tasks,
+      delta: stats.unassigned_tasks > 0 ? 'Perlu penugasan PIC' : 'Semua telah ditugaskan',
+      deltaColor: stats.unassigned_tasks > 0 ? 'var(--sem-warning-text)' : 'var(--sem-success-text)',
+      icon: AlertTriangle
+    },
+    {
+      label: 'In Progress',
+      value: stats.in_progress_tasks,
+      delta: 'Produksi aktif',
+      deltaColor: 'var(--text-secondary)',
+      icon: Activity
+    },
+    {
+      label: 'Completed',
+      value: stats.completed_tasks,
+      delta: 'Selesai & disetujui',
+      deltaColor: 'var(--sem-success-text)',
+      icon: CheckCircle2
+    },
+    {
+      label: 'Motion Queue',
+      value: stats.motion_queue,
+      delta: 'Antrean animasi & video',
+      deltaColor: 'var(--text-secondary)',
+      icon: Film
+    },
+    {
+      label: 'This Period',
+      value: stats.total_tasks_this_month,
+      delta: getPeriodLabel(),
+      deltaColor: 'var(--text-muted)',
+      icon: Target
+    },
   ];
 
   const totalSla = slaBreakdown.EXCELLENCE + slaBreakdown.GOOD + slaBreakdown.BAD;
-  const excellenceRate = totalSla > 0 ? ((slaBreakdown.EXCELLENCE / totalSla) * 100).toFixed(1) : '0';
-  const complianceRate = totalSla > 0 ? (((slaBreakdown.EXCELLENCE + slaBreakdown.GOOD) / totalSla) * 100).toFixed(1) : '0';
+  const excellencePct = totalSla > 0 ? (slaBreakdown.EXCELLENCE / totalSla) * 100 : 0;
+  const goodPct = totalSla > 0 ? (slaBreakdown.GOOD / totalSla) * 100 : 0;
+  const badPct = totalSla > 0 ? (slaBreakdown.BAD / totalSla) * 100 : 0;
+  const complianceRate = totalSla > 0 ? (((slaBreakdown.EXCELLENCE + slaBreakdown.GOOD) / totalSla) * 100).toFixed(1) : '0.0';
 
   return (
     <div className="space-y-5">
       {/* Header & Filter Bar */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 style={{ fontSize: '18px', fontWeight: '700', color: 'var(--text-primary)', margin: 0, lineHeight: 1.3 }}>
-            Selamat datang, {user.full_name}
+          <h1 style={{ fontSize: '20px', fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text-primary)', margin: 0, lineHeight: 1.3 }}>
+            Ringkasan Operasional
           </h1>
           <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '2px 0 0' }}>
-            Ringkasan operasional tim kreatif — <strong style={{ color: 'var(--text-primary)' }}>{getPeriodLabel()}</strong>
+            Selamat datang, <strong style={{ color: 'var(--text-primary)' }}>{user.full_name}</strong> — Status produksi kreatif periode <strong style={{ color: 'var(--text-primary)' }}>{getPeriodLabel()}</strong>
           </p>
         </div>
 
-        {/* Period Filter */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Calendar className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
-          <select 
-            className="select" 
-            style={{ width: 'auto', padding: '5px 28px 5px 8px', fontSize: '12px' }}
-            value={filterMonth} 
-            onChange={(e) => setFilterMonth(e.target.value)}
-          >
-            <option value="all">All Months</option>
-            {Array.from({ length: 12 }, (_, i) => i + 1).map(m => (
-              <option key={m} value={String(m).padStart(2, '0')}>{getMonthName(m)}</option>
-            ))}
-          </select>
-          <select 
-            className="select" 
-            style={{ width: 'auto', padding: '5px 28px 5px 8px', fontSize: '12px' }}
-            value={filterYear} 
-            onChange={(e) => setFilterYear(e.target.value)}
-          >
-            <option value="all">All Years</option>
-            {availableYears.map(y => (
-              <option key={y} value={y}>{y}</option>
-            ))}
-          </select>
-          <select 
-            className="select" 
-            style={{ width: 'auto', padding: '5px 28px 5px 8px', fontSize: '12px' }}
-            value={filterWeek} 
-            onChange={(e) => setFilterWeek(e.target.value)}
-          >
-            <option value="all">Semua Minggu</option>
-            <option value="W1">Week 1 (1 - 7)</option>
-            <option value="W2">Week 2 (8 - 14)</option>
-            <option value="W3">Week 3 (15 - 21)</option>
-            <option value="W4">Week 4 (22 - Akhir)</option>
-          </select>
+        {/* Period Filter & Quick Action */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <Calendar className="w-4 h-4 text-[var(--text-muted)] shrink-0 hidden sm:inline" />
+            <select 
+              className="select" 
+              style={{ width: 'auto', height: '32px', padding: '0 28px 0 10px', fontSize: '12px' }}
+              value={filterMonth} 
+              onChange={(e) => setFilterMonth(e.target.value)}
+            >
+              <option value="all">Semua Bulan</option>
+              {Array.from({ length: 12 }, (_, i) => i + 1).map(m => (
+                <option key={m} value={String(m).padStart(2, '0')}>{getMonthName(m)}</option>
+              ))}
+            </select>
+            <select 
+              className="select" 
+              style={{ width: 'auto', height: '32px', padding: '0 28px 0 10px', fontSize: '12px' }}
+              value={filterYear} 
+              onChange={(e) => setFilterYear(e.target.value)}
+            >
+              <option value="all">Semua Tahun</option>
+              {availableYears.map(y => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
+            <select 
+              className="select" 
+              style={{ width: 'auto', height: '32px', padding: '0 28px 0 10px', fontSize: '12px' }}
+              value={filterWeek} 
+              onChange={(e) => setFilterWeek(e.target.value)}
+            >
+              <option value="all">Semua Minggu</option>
+              <option value="W1">Week 1 (1 - 7)</option>
+              <option value="W2">Week 2 (8 - 14)</option>
+              <option value="W3">Week 3 (15 - 21)</option>
+              <option value="W4">Week 4 (22 - Akhir)</option>
+            </select>
+          </div>
+
+          <Link href="/dashboard/tasks?pipeline=GD_MOCKUP" className="btn-primary">
+            <Plus className="w-3.5 h-3.5" />
+            <span>Buka Pipeline</span>
+          </Link>
         </div>
       </div>
 
-      {/* Stat Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      {/* 6 KPI Stat Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
         {statCards.map((s, i) => (
           <div key={i} className="stat-card">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <s.icon style={{ width: '16px', height: '16px', color: s.color }} />
+            <div className="kpi-label">
+              <span>{s.label}</span>
+              <s.icon className="w-3.5 h-3.5 text-[var(--text-muted)]" />
             </div>
-            <p style={{ fontSize: '22px', fontWeight: '700', color: 'var(--text-primary)', lineHeight: 1, margin: 0 }}>{s.value}</p>
-            <p style={{ fontSize: '11px', marginTop: '4px', color: 'var(--text-muted)' }}>{s.label}</p>
+            <div className="kpi-value">{s.value}</div>
+            <div className="kpi-delta" style={{ color: s.deltaColor }}>
+              {s.delta}
+            </div>
           </div>
-            ))}
+        ))}
       </div>
 
+      {/* Middle Analytical Row: SLA Compliance + Team Workload + Alerts & Actions */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* SLA Compliance */}
-        <div className="card-static p-5">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-            <h3 style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', margin: 0 }}>
-              <Zap style={{ width: '14px', height: '14px', color: 'var(--accent-emerald)' }} />
-              SLA Compliance
-            </h3>
-            <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '4px', background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }}>
-              All Time
+        {/* 1. SLA Compliance & Operational Excellence */}
+        <div className="surface-card flex flex-col justify-between">
+          <div className="surface-card-header">
+            <span className="surface-card-title">
+              <Zap className="w-4 h-4 text-[var(--text-secondary)]" />
+              Kepatuhan SLA &amp; Ketepatan Waktu
+            </span>
+            <span className="badge status-approved">
+              <span className="badge-dot" />
+              {complianceRate}% On-Time
             </span>
           </div>
 
-          {/* Circular Progress */}
-          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
-            <div style={{ position: 'relative', width: '120px', height: '120px' }}>
-              <svg style={{ width: '100%', height: '100%', transform: 'rotate(-90deg)' }} viewBox="0 0 100 100">
-                <circle cx="50" cy="50" r="42" fill="none" strokeWidth="6" stroke="var(--bg-tertiary)" />
-                <circle cx="50" cy="50" r="42" fill="none" strokeWidth="6"
-                  stroke="var(--accent-emerald)"
-                  strokeDasharray={`${Number(complianceRate) * 2.64} 264`}
-                  strokeLinecap="round" />
-              </svg>
-              <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                <span style={{ fontSize: '24px', fontWeight: '700', color: 'var(--text-primary)', lineHeight: 1 }}>{complianceRate}%</span>
-                <span style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>On-Time Rate</span>
+          <div className="surface-card-body flex-1 flex flex-col justify-between gap-4">
+            <div>
+              <div className="flex items-baseline justify-between mb-2">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  Distribusi penyelesaian terhadap target SLA ({totalSla} task dinilai)
+                </span>
+                <span className="text-xs font-mono font-semibold text-[var(--text-primary)]">
+                  {complianceRate}%
+                </span>
+              </div>
+
+              {/* Segmented Linear Progress Bar */}
+              <div className="segmented-bar">
+                <div
+                  className="segmented-bar-piece"
+                  style={{
+                    width: `${totalSla > 0 ? excellencePct : 33.3}%`,
+                    background: 'var(--status-approved-dot)',
+                    opacity: totalSla > 0 ? 1 : 0.25,
+                  }}
+                  title={`Excellence: ${slaBreakdown.EXCELLENCE} (${excellencePct.toFixed(1)}%)`}
+                />
+                <div
+                  className="segmented-bar-piece"
+                  style={{
+                    width: `${totalSla > 0 ? goodPct : 33.3}%`,
+                    background: 'var(--status-assigned-dot)',
+                    opacity: totalSla > 0 ? 1 : 0.25,
+                  }}
+                  title={`Good: ${slaBreakdown.GOOD} (${goodPct.toFixed(1)}%)`}
+                />
+                <div
+                  className="segmented-bar-piece"
+                  style={{
+                    width: `${totalSla > 0 ? badPct : 33.4}%`,
+                    background: 'var(--status-overdue-dot)',
+                    opacity: totalSla > 0 ? 1 : 0.25,
+                  }}
+                  title={`Bad / Overdue: ${slaBreakdown.BAD} (${badPct.toFixed(1)}%)`}
+                />
+              </div>
+            </div>
+
+            {/* 3-Column SLA Breakdown */}
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="p-2.5 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                  <span className="w-2 h-2 rounded-full" style={{ background: 'var(--status-approved-dot)' }} />
+                  <span>Excellence</span>
+                </div>
+                <div className="text-lg font-bold font-mono text-[var(--text-primary)] mt-1">
+                  {excellencePct.toFixed(0)}%
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {slaBreakdown.EXCELLENCE} tugas
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                  <span className="w-2 h-2 rounded-full" style={{ background: 'var(--status-assigned-dot)' }} />
+                  <span>Good</span>
+                </div>
+                <div className="text-lg font-bold font-mono text-[var(--text-primary)] mt-1">
+                  {goodPct.toFixed(0)}%
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {slaBreakdown.GOOD} tugas
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                  <span className="w-2 h-2 rounded-full" style={{ background: 'var(--status-overdue-dot)' }} />
+                  <span>Overdue</span>
+                </div>
+                <div className="text-lg font-bold font-mono mt-1" style={{ color: 'var(--sem-danger-text)' }}>
+                  {badPct.toFixed(0)}%
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {slaBreakdown.BAD} tugas
+                </div>
               </div>
             </div>
           </div>
-
-          {/* Breakdown */}
-          <div className="space-y-3">
-            {(['EXCELLENCE', 'GOOD', 'BAD'] as OperationalExcellence[]).map(status => {
-              const count = slaBreakdown[status];
-              const pct = totalSla > 0 ? ((count / totalSla) * 100) : 0;
-              return (
-                <div key={status}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span className={`badge ${EXCELLENCE_COLORS[status]}`}>{EXCELLENCE_LABELS[status]}</span>
-                    <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{count} ({pct.toFixed(0)}%)</span>
-                  </div>
-                  <div className="progress-bar">
-                    <div className="progress-fill" style={{
-                      width: `${pct}%`,
-                      background: status === 'EXCELLENCE' ? 'var(--accent-emerald)' : status === 'GOOD' ? 'var(--accent-blue)' : 'var(--accent-red)'
-                    }} />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </div>
 
-        {/* Team Workload */}
-        <div className="card-static p-5">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-            <h3 style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', margin: 0 }}>
-              <Users style={{ width: '14px', height: '14px', color: 'var(--accent-purple)' }} />
-              Team Workload
-            </h3>
-            <Link href="/dashboard/capacity" style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: '2px', color: 'var(--accent-blue)', textDecoration: 'none' }}>
-              Detail <ChevronRight style={{ width: '12px', height: '12px' }} />
+        {/* 2. Team Workload */}
+        <div className="surface-card flex flex-col">
+          <div className="surface-card-header">
+            <span className="surface-card-title">
+              <Users className="w-4 h-4 text-[var(--text-secondary)]" />
+              Beban Kerja Tim (Workload)
+            </span>
+            <Link
+              href="/dashboard/capacity"
+              className="text-xs font-medium flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <span>Detail</span>
+              <ChevronRight className="w-3.5 h-3.5" />
             </Link>
           </div>
 
-          <div className="space-y-3">
-            {workloads.map(w => {
-              const occupancy = w.daily_capacity > 0 ? (w.accumulated_points / (w.daily_capacity * 20)) * 100 : 0;
-              const isOver = occupancy > 100;
-              return (
-                <div key={w.designer_id}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <div style={{
-                        width: '24px', height: '24px', borderRadius: '4px', display: 'flex',
-                        alignItems: 'center', justifyContent: 'center', fontSize: '9px',
-                        fontWeight: '700', color: '#fff', background: 'var(--accent-blue)', flexShrink: 0
-                      }}>
-                        {w.designer_name.split(' ').map(n => n[0]).join('').slice(0, 2)}
+          <div className="surface-card-body space-y-3 max-h-[260px] overflow-y-auto custom-scrollbar">
+            {workloads.length === 0 ? (
+              <div className="empty-state py-6">
+                <p className="text-xs text-[var(--text-muted)]">Belum ada data beban kerja desainer.</p>
+              </div>
+            ) : (
+              workloads.map(w => {
+                const occupancy = w.daily_capacity > 0 ? (w.accumulated_points / (w.daily_capacity * 20)) * 100 : 0;
+                const isOver = occupancy > 100;
+                const isHigh = occupancy > 80;
+                return (
+                  <div key={w.designer_id}>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="avatar-circle" style={{ width: '24px', height: '24px', fontSize: '10px' }}>
+                          {w.designer_name.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[var(--text-primary)] truncate leading-tight">
+                            {w.designer_name}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-muted)] leading-tight">
+                            {w.active_tasks_count} aktif • {w.accumulated_points.toFixed(1)} pts
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <p style={{ fontSize: '12px', fontWeight: '500', color: 'var(--text-primary)', margin: 0, lineHeight: 1.2 }}>{w.designer_name}</p>
-                        <p style={{ fontSize: '10px', color: 'var(--text-muted)', margin: 0 }}>
-                          {w.active_tasks_count} active • {w.accumulated_points.toFixed(1)} pts
-                        </p>
-                      </div>
+                      <span
+                        className="text-xs font-mono font-semibold shrink-0"
+                        style={{
+                          color: isOver
+                            ? 'var(--sem-danger-text)'
+                            : isHigh
+                            ? 'var(--sem-warning-text)'
+                            : 'var(--sem-success-text)'
+                        }}
+                      >
+                        {occupancy.toFixed(0)}%
+                      </span>
                     </div>
-                    <span style={{
-                      fontSize: '11px', fontWeight: '600',
-                      color: isOver ? 'var(--accent-red)' : occupancy > 80 ? 'var(--accent-amber)' : 'var(--accent-emerald)'
-                    }}>
-                      {occupancy.toFixed(0)}%
-                    </span>
+                    <div className="progress-bar">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${Math.min(occupancy, 100)}%`,
+                          background: isOver
+                            ? 'var(--status-overdue-dot)'
+                            : isHigh
+                            ? 'var(--status-progress-dot)'
+                            : 'var(--status-approved-dot)'
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div className="progress-bar">
-                    <div className="progress-fill" style={{
-                      width: `${Math.min(occupancy, 100)}%`,
-                      background: isOver ? 'var(--accent-red)' : occupancy > 80 ? 'var(--accent-amber)' : 'var(--accent-emerald)'
-                    }} />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
-        {/* Alerts & Actions */}
-        <div className="card-static p-5">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-            <h3 style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', margin: 0 }}>
-              <AlertCircle style={{ width: '14px', height: '14px', color: 'var(--accent-amber)' }} />
-              Alerts & Actions
-            </h3>
+        {/* 3. Actionable Alerts & Bottlenecks */}
+        <div className="surface-card flex flex-col">
+          <div className="surface-card-header">
+            <span className="surface-card-title">
+              <AlertCircle className="w-4 h-4 text-[var(--text-secondary)]" />
+              Peringatan &amp; Tindak Lanjut
+            </span>
           </div>
 
-          {stats.approaching_deadline.length === 0 && stats.overdue_tasks.length === 0 && stats.unassigned_tasks === 0 ? (
-            <div className="empty-state py-8">
-              <CheckCircle2 style={{ width: '28px', height: '28px', color: 'var(--accent-emerald)' }} />
-              <p style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-primary)' }}>All Clear!</p>
-              <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>No urgent actions required</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {stats.overdue_tasks.length > 0 && (
-                <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'color-mix(in srgb, var(--accent-red) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--accent-red) 20%, transparent)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                    <AlertTriangle style={{ width: '14px', height: '14px', color: 'var(--accent-red)' }} />
-                    <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--accent-red)' }}>Overdue Tasks ({stats.overdue_tasks.length})</span>
-                  </div>
-                  {stats.overdue_tasks.slice(0, 3).map(t => (
-                    <p key={t.id} style={{ fontSize: '11px', marginLeft: '20px', marginTop: '2px', color: 'var(--text-secondary)' }}>
-                      {t.task_code} - {t.client_name} • Due: {formatDisplayDate(t.due_date)}
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              {stats.approaching_deadline.length > 0 && (
-                <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'color-mix(in srgb, var(--accent-amber) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--accent-amber) 20%, transparent)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                    <Clock style={{ width: '14px', height: '14px', color: 'var(--accent-amber)' }} />
-                    <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--accent-amber)' }}>Approaching Deadline ({stats.approaching_deadline.length})</span>
-                  </div>
-                  {stats.approaching_deadline.slice(0, 3).map(t => (
-                    <p key={t.id} style={{ fontSize: '11px', marginLeft: '20px', marginTop: '2px', color: 'var(--text-secondary)' }}>
-                      {t.task_code} - {t.client_name} • Due: {formatDisplayDate(t.due_date)}
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              {stats.unassigned_tasks > 0 && (
-                <Link href="/dashboard/tasks" style={{ 
-                  display: 'block', padding: '10px 12px', borderRadius: '6px', textDecoration: 'none',
-                  background: 'color-mix(in srgb, var(--accent-blue) 8%, transparent)', 
-                  border: '1px solid color-mix(in srgb, var(--accent-blue) 20%, transparent)',
-                  transition: 'border-color 0.12s ease'
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <ClipboardList style={{ width: '14px', height: '14px', color: 'var(--accent-blue)' }} />
-                      <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--accent-blue)' }}>{stats.unassigned_tasks} Unassigned Tasks</span>
+          <div className="surface-card-body flex-1 flex flex-col justify-center">
+            {stats.approaching_deadline.length === 0 && stats.overdue_tasks.length === 0 && stats.unassigned_tasks === 0 ? (
+              <div className="empty-state py-6">
+                <CheckCircle2 className="w-6 h-6" style={{ color: 'var(--status-approved-dot)' }} />
+                <p className="text-xs font-semibold text-[var(--text-primary)]">Semua Terkendali</p>
+                <p className="text-[11px] text-[var(--text-muted)]">Tidak ada antrean kritis atau melewati tenggat</p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {stats.overdue_tasks.length > 0 && (
+                  <Link href="/dashboard/tasks?pipeline=GD_MOCKUP&status=overdue" className="alert-row">
+                    <div className="flex gap-2.5 items-start min-w-0">
+                      <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ background: 'var(--status-overdue-dot)' }} />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                          {stats.overdue_tasks.length} Tugas Melewati Tenggat (Overdue)
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 truncate">
+                          {stats.overdue_tasks.slice(0, 2).map(t => `${t.task_code} (${t.client_name})`).join(', ')}
+                        </div>
+                      </div>
                     </div>
-                    <ArrowRight style={{ width: '14px', height: '14px', color: 'var(--accent-blue)' }} />
-                  </div>
-                </Link>
-              )}
-            </div>
-          )}
+                    <span className="btn-secondary shrink-0" style={{ height: '26px', fontSize: '11px', padding: '0 8px' }}>
+                      Tinjau
+                    </span>
+                  </Link>
+                )}
+
+                {stats.approaching_deadline.length > 0 && (
+                  <Link href="/dashboard/tasks?pipeline=GD_MOCKUP" className="alert-row">
+                    <div className="flex gap-2.5 items-start min-w-0">
+                      <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ background: 'var(--status-progress-dot)' }} />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                          {stats.approaching_deadline.length} Mendekati Deadline
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 truncate">
+                          {stats.approaching_deadline.slice(0, 2).map(t => `${t.task_code} (${t.client_name})`).join(', ')}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="btn-secondary shrink-0" style={{ height: '26px', fontSize: '11px', padding: '0 8px' }}>
+                      Buka
+                    </span>
+                  </Link>
+                )}
+
+                {stats.unassigned_tasks > 0 && (
+                  <Link href="/dashboard/tasks?pipeline=GD_MOCKUP" className="alert-row">
+                    <div className="flex gap-2.5 items-start min-w-0">
+                      <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ background: 'var(--status-assigned-dot)' }} />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                          {stats.unassigned_tasks} Request Belum Memiliki PIC
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                          Segera tetapkan desainer untuk memulai perhitungan SLA
+                        </div>
+                      </div>
+                    </div>
+                    <span className="btn-secondary shrink-0" style={{ height: '26px', fontSize: '11px', padding: '0 8px' }}>
+                      Assign
+                    </span>
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-
-      {/* Recent Tasks List */}
-      <div className="card-static" style={{ overflow: 'hidden' }}>
-        <div style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-primary)' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', margin: 0 }}>
-            <TrendingUp style={{ width: '14px', height: '14px', color: 'var(--accent-cyan)' }} />
-            Recent Activity
-          </h3>
-          <Link href="/dashboard/tasks" style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: '2px', color: 'var(--accent-blue)', textDecoration: 'none' }}>
-            View All <ChevronRight style={{ width: '12px', height: '12px' }} />
+      {/* Recent / Priority Tasks Table */}
+      <div className="surface-card overflow-hidden">
+        <div className="surface-card-header">
+          <div className="surface-card-title">
+            <TrendingUp className="w-4 h-4 text-[var(--text-secondary)]" />
+            <span>Daftar Tugas Terbaru &amp; Prioritas</span>
+          </div>
+          <Link href="/dashboard/tasks" className="btn-secondary" style={{ height: '28px', fontSize: '11px', padding: '0 10px' }}>
+            <span>Lihat Semua Tugas</span>
+            <ArrowRight className="w-3 h-3" />
           </Link>
         </div>
 
         {/* Mobile View (Cards) */}
         <div className="md:hidden flex flex-col">
-          {recentTasks.map(task => (
-            <div key={task.id} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-secondary)', cursor: 'pointer', transition: 'background 0.1s ease' }}
-              onMouseEnter={(e) => e.currentTarget.style.background = 'var(--bg-hover)'}
-              onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '6px' }}>
-                <div>
-                  <span style={{ fontFamily: 'monospace', fontSize: '11px', fontWeight: '600', color: 'var(--accent-blue)' }}>{task.task_code}</span>
-                  <p style={{ fontWeight: '500', color: 'var(--text-primary)', fontSize: '13px', marginTop: '2px' }}>{task.client_name}</p>
-                </div>
-                <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>
-                  {DESIGN_STATUS_LABELS[task.status_design]}
-                </span>
-              </div>
-              <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '8px' }}>{task.campaign_name} • {task.content_type_name}</p>
-              
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <div style={{
-                    width: '20px', height: '20px', borderRadius: '4px', background: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-primary)', display: 'flex', alignItems: 'center',
-                    justifyContent: 'center', fontSize: '8px', fontWeight: '700'
-                  }}>
-                    {getInitials(task.design_pic_name || '?')}
-                  </div>
-                  <span style={{ color: task.design_pic_name ? 'var(--text-primary)' : 'var(--text-muted)', fontWeight: '500' }}>
-                    {task.design_pic_name || 'Unassigned'}
-                  </span>
-                </div>
-                <span style={{ color: 'var(--text-secondary)', fontWeight: '500' }}>{formatDisplayDate(task.due_date)}</span>
-              </div>
+          {recentTasks.length === 0 ? (
+            <div className="p-8 text-center text-xs text-[var(--text-muted)]">
+              Tidak ada aktivitas tugas pada periode ini.
             </div>
-            ))}
+          ) : (
+            recentTasks.map(task => {
+              const isFinished = task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED';
+              const dueInfo = getDueDateSemanticStatus(task.due_date, isFinished);
+              const prioInfo = getPriorityDetails(task.priority, task.design_difficulty, dueInfo.isOverdue);
+              return (
+                <Link
+                  key={task.id}
+                  href={`/dashboard/tasks?pipeline=${task.pipeline_type || 'GD_MOCKUP'}&taskId=${task.id}`}
+                  className="p-3.5 px-4 border-b border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] transition-colors block no-underline"
+                >
+                  <div className="flex justify-between items-start mb-1.5">
+                    <div>
+                      <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">{task.task_code}</span>
+                      <p className="font-semibold text-[var(--text-primary)] text-xs mt-0.5">{task.client_name}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`badge ${prioInfo.badgeClass}`}>{prioInfo.label}</span>
+                      <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>
+                        <span className="badge-dot" />
+                        {DESIGN_STATUS_LABELS[task.status_design]}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] mb-2">{task.campaign_name} • {task.content_type_name}</p>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <div className="flex items-center gap-1.5">
+                      <div className="avatar-circle" style={{ width: '18px', height: '18px', fontSize: '8px' }}>
+                        {getInitials(task.design_pic_name || '?')}
+                      </div>
+                      <span className="text-[var(--text-secondary)] font-medium">
+                        {task.design_pic_name || 'Unassigned'}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[var(--text-secondary)]">{formatDisplayDate(task.due_date)}</span>
+                  </div>
+                </Link>
+              );
+            })
+          )}
         </div>
 
         {/* Desktop View (Table) */}
-        <div className="hidden md:block table-container" style={{ border: 'none', borderRadius: 0, boxShadow: 'none' }}>
-          <table>
+        <div className="hidden md:block overflow-x-auto">
+          <table className="data-table">
             <thead>
               <tr>
-                <th>Task Code</th>
-                <th>Brand / Campaign</th>
-                <th>Content Type</th>
-                <th>Designer</th>
+                <th>Kode Tugas</th>
+                <th>Brand &amp; Kampanye</th>
+                <th>Tipe Konten</th>
+                <th>Prioritas</th>
+                <th>PIC</th>
+                <th>Tenggat</th>
                 <th>Status</th>
                 <th>SLA</th>
-                <th>Due Date</th>
               </tr>
             </thead>
             <tbody>
-              {recentTasks.map(task => (
-                <tr key={task.id} className="cursor-pointer">
-                  <td>
-                    <span style={{ fontFamily: 'monospace', fontSize: '12px', fontWeight: '600', color: 'var(--accent-blue)' }}>
-                      {task.task_code}
-                    </span>
-                  </td>
-                  <td>
-                    <p style={{ fontWeight: '500', color: 'var(--text-primary)', fontSize: '13px', margin: 0 }}>{task.client_name}</p>
-                    <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: 0 }}>{task.campaign_name}</p>
-                  </td>
-                  <td style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{task.content_type_name}</td>
-                  <td style={{ fontSize: '12px', color: task.design_pic_name ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                    {task.design_pic_name || 'Unassigned'}
-                  </td>
-                  <td>
-                    <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>
-                      {DESIGN_STATUS_LABELS[task.status_design]}
-                    </span>
-                  </td>
-                  <td>
-                    {task.operational_excellence ? (
-                      <span className={`badge ${EXCELLENCE_COLORS[task.operational_excellence]}`}>
-                        {EXCELLENCE_LABELS[task.operational_excellence]}
-                      </span>
-                    ) : (
-                      <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>—</span>
-                    )}
-                  </td>
-                  <td style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                    {formatDisplayDate(task.due_date)}
+              {recentTasks.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="text-center py-8 text-xs text-[var(--text-muted)]">
+                    Tidak ada aktivitas tugas pada periode ini.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                recentTasks.map(task => {
+                  const isFinished = task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED';
+                  const dueInfo = getDueDateSemanticStatus(task.due_date, isFinished);
+                  const prioInfo = getPriorityDetails(task.priority, task.design_difficulty, dueInfo.isOverdue);
+                  return (
+                    <tr key={task.id}>
+                      <td className="font-mono text-xs font-semibold">
+                        <Link
+                          href={`/dashboard/tasks?pipeline=${task.pipeline_type || 'GD_MOCKUP'}&taskId=${task.id}`}
+                          className="text-[var(--text-primary)] hover:underline"
+                        >
+                          {task.task_code}
+                        </Link>
+                      </td>
+                      <td>
+                        <div className="font-semibold text-xs text-[var(--text-primary)]">{task.client_name}</div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">{task.campaign_name}</div>
+                      </td>
+                      <td className="text-xs text-[var(--text-secondary)]">{task.content_type_name}</td>
+                      <td>
+                        <span className={`badge ${prioInfo.badgeClass}`}>{prioInfo.label}</span>
+                      </td>
+                      <td>
+                        {task.design_pic_name ? (
+                          <div className="flex items-center gap-2">
+                            <span className="avatar-circle" style={{ width: '20px', height: '20px', fontSize: '9px' }}>
+                              {getInitials(task.design_pic_name)}
+                            </span>
+                            <span className="text-xs text-[var(--text-primary)]">{task.design_pic_name}</span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[var(--text-muted)] italic">Belum ditugaskan</span>
+                        )}
+                      </td>
+                      <td className="font-mono text-xs" style={{ color: dueInfo.isOverdue ? 'var(--sem-danger-text)' : 'var(--text-secondary)', fontWeight: dueInfo.isOverdue ? 600 : 400 }}>
+                        {formatDisplayDate(task.due_date)}
+                      </td>
+                      <td>
+                        <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>
+                          <span className="badge-dot" />
+                          {DESIGN_STATUS_LABELS[task.status_design]}
+                        </span>
+                      </td>
+                      <td>
+                        {task.operational_excellence ? (
+                          <span className={`badge ${EXCELLENCE_COLORS[task.operational_excellence]}`}>
+                            {EXCELLENCE_LABELS[task.operational_excellence]}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[var(--text-muted)]">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
@@ -453,3 +627,4 @@ export default function DashboardPage() {
     </div>
   );
 }
+

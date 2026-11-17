@@ -20,6 +20,7 @@ import {
   addComment, 
   deleteComment,
   restoreMotionTask,
+  archiveMotionTask,
   autoArchiveCompletedTasks,
   updateMotionDueDate,
   addTaskAttachment,
@@ -67,6 +68,7 @@ import {
 } from '@/lib/types';
 import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask } from '@/lib/archive-engine';
 import { validateStageTransition } from '@/lib/pipeline-router';
+import { ModalPortal } from '@/components/modal-portal';
 import { useAuth } from '@/lib/auth';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -442,6 +444,30 @@ function MotionPageContent() {
     }
   };
 
+  const handleArchiveMotionTask = useCallback(async (motionTaskId: string) => {
+    if (!user) return;
+    try {
+      const res = await archiveMotionTask(motionTaskId, user.id);
+      if (res.success) {
+        if (res.motionTask) {
+          const dt = res.motionTask.approved_at || res.motionTask.apply_date || res.motionTask.updated_at || res.motionTask.created_at;
+          if (dt) {
+            const d = new Date(dt);
+            if (!isNaN(d.getTime())) {
+              setArchiveYear(String(d.getFullYear()));
+              setArchiveMonth(String(d.getMonth() + 1));
+            }
+          }
+        }
+        await refresh();
+      } else {
+        alert(`Gagal mengarsipkan motion task: ${res.message}`);
+      }
+    } catch (err: any) {
+      alert(`Error mengarsipkan motion task: ${err?.message || err}`);
+    }
+  }, [user, refresh, setArchiveYear, setArchiveMonth]);
+
   useEffect(() => { 
     refresh(); 
   }, [refresh]);
@@ -451,7 +477,7 @@ function MotionPageContent() {
   // 1. All Accessible Approved Motion Tasks (Archive Base with RBAC)
   const accessibleApprovedMotionTasks = useMemo(() => {
     if (!user) return [];
-    let list = motionTasks.filter(mt => (mt.is_archived === true || mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED') && !mt.restored_at);
+    let list = motionTasks.filter(mt => (mt.is_archived === true || mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED' || Boolean((mt as any).operator_id) || Boolean(mt.operator_status)) && (!mt.restored_at || mt.is_archived === true));
     
     // Role-Based Access Control
     if (!['ADMIN', 'TEAM_LEAD'].includes(user.role_name)) {
@@ -465,6 +491,32 @@ function MotionPageContent() {
     }
     return list;
   }, [motionTasks, user]);
+
+  // Auto-sync archiveMonth & archiveYear to latest approved motion task's period when switching to archive tab if current filter yields 0 items
+  useEffect(() => {
+    if (mainTab !== 'archive' || accessibleApprovedMotionTasks.length === 0) return;
+    const hasMatchInSelectedPeriod = accessibleApprovedMotionTasks.some(mt => {
+      const dt = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+      const d = new Date(dt);
+      const yMatch = archiveYear === 'all' || String(d.getFullYear()) === archiveYear;
+      const mMatch = archiveMonth === 'all' || String(d.getMonth() + 1) === archiveMonth;
+      return yMatch && mMatch;
+    });
+    if (!hasMatchInSelectedPeriod) {
+      const sorted = [...accessibleApprovedMotionTasks].sort((a, b) => {
+        const dateA = new Date(a.approved_at || a.apply_date || a.updated_at || a.created_at).getTime();
+        const dateB = new Date(b.approved_at || b.apply_date || b.updated_at || b.created_at).getTime();
+        return dateB - dateA;
+      });
+      const latestDt = sorted[0].approved_at || sorted[0].apply_date || sorted[0].updated_at || sorted[0].created_at;
+      const latestD = new Date(latestDt);
+      if (!isNaN(latestD.getTime())) {
+        setArchiveYear(String(latestD.getFullYear()));
+        setArchiveMonth(String(latestD.getMonth() + 1));
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mainTab, accessibleApprovedMotionTasks.length]);
 
   const activeMotionTasksCount = useMemo(() => {
     return motionTasks.filter(mt => !mt.is_archived).length;
@@ -995,18 +1047,19 @@ function MotionPageContent() {
           if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
             return false;
           }
-          const dateStr = mt.due_date || mt.parentTask?.due_date || mt.created_at;
-          if (!dateStr) return false;
+          const dateStr = mt.due_date || mt.parentTask?.due_date || mt.approved_at || mt.updated_at || mt.created_at;
+          if (!dateStr) return col.status === 'W1';
           const d = new Date(dateStr);
-          if (isNaN(d.getTime())) return false;
-          if (d.getFullYear() !== activeWeeklyYear || (d.getMonth() + 1) !== activeWeeklyMonth) {
-            return false;
-          }
+          if (isNaN(d.getTime())) return col.status === 'W1';
           const day = d.getDate();
           if (col.status === 'W1') return day >= 1 && day <= 7;
           if (col.status === 'W2') return day >= 8 && day <= 14;
           if (col.status === 'W3') return day >= 15 && day <= 21;
           if (col.status === 'W4') return day >= 22;
+          return false;
+        }
+        if (col.status === 'APPROVED') {
+          // Once approved, motion card does not remain in Approved column; it lives in Weekly (W1-W4)
           return false;
         }
         return mt.status_motion === col.status;
@@ -1018,7 +1071,7 @@ function MotionPageContent() {
         count: colTasks.length,
       };
     });
-  }, [filteredMotionTasks, activeWeeklyYear, activeWeeklyMonth]);
+  }, [filteredMotionTasks]);
 
   // Sorted list for active table view
   const sortedMotionTasks = [...filteredMotionTasks].sort((a, b) => {
@@ -1111,15 +1164,11 @@ function MotionPageContent() {
           {mainTab === 'active' && (
             <>
               {/* View Mode Toggle: Kanban | Weekly | Table */}
-              <div className="flex items-center bg-[var(--bg-secondary)] p-0.5 rounded-lg border border-[var(--border-primary)] shadow-xs">
+              <div className="segmented-control">
                 <button
                   type="button"
                   onClick={() => setViewMode('kanban')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-all ${
-                    viewMode === 'kanban'
-                      ? 'bg-pink-600 text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
+                  className={`segmented-btn ${viewMode === 'kanban' ? 'active' : ''}`}
                   title="Kanban Board View"
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />
@@ -1128,11 +1177,7 @@ function MotionPageContent() {
                 <button
                   type="button"
                   onClick={() => setViewMode('weekly')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-all ${
-                    viewMode === 'weekly'
-                      ? 'bg-pink-600 text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
+                  className={`segmented-btn ${viewMode === 'weekly' ? 'active' : ''}`}
                   title="Weekly Partition View (W1-W4)"
                 >
                   <Calendar className="w-3.5 h-3.5" />
@@ -1141,15 +1186,11 @@ function MotionPageContent() {
                 <button
                   type="button"
                   onClick={() => setViewMode('table')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-all ${
-                    viewMode === 'table'
-                      ? 'bg-pink-600 text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
+                  className={`segmented-btn ${viewMode === 'table' ? 'active' : ''}`}
                   title="Table View"
                 >
                   <List className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Table</span>
+                  <span className="hidden sm:inline">Tabel</span>
                 </button>
               </div>
 
@@ -1157,7 +1198,8 @@ function MotionPageContent() {
               <button
                 type="button"
                 onClick={refresh}
-                className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] border border-[var(--border-primary)] transition-colors shadow-xs"
+                className="btn-secondary"
+                style={{ height: '32px', padding: '0 10px' }}
                 title="Refresh Data"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -1168,7 +1210,8 @@ function MotionPageContent() {
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 h-[34px] rounded-lg text-xs font-semibold bg-pink-600 text-white hover:bg-pink-700 transition-colors shadow-xs"
+                  className="btn-primary"
+                  style={{ height: '32px' }}
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Create Request</span>
@@ -1324,18 +1367,19 @@ function MotionPageContent() {
                         if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
                           return false;
                         }
-                        const dateStr = mt.due_date || mt.parentTask?.due_date || mt.created_at;
-                        if (!dateStr) return false;
+                        const dateStr = mt.due_date || mt.parentTask?.due_date || mt.approved_at || mt.updated_at || mt.created_at;
+                        if (!dateStr) return col.status === 'W1';
                         const d = new Date(dateStr);
-                        if (isNaN(d.getTime())) return false;
-                        if (d.getFullYear() !== activeWeeklyYear || (d.getMonth() + 1) !== activeWeeklyMonth) {
-                          return false;
-                        }
+                        if (isNaN(d.getTime())) return col.status === 'W1';
                         const day = d.getDate();
                         if (col.status === 'W1') return day >= 1 && day <= 7;
                         if (col.status === 'W2') return day >= 8 && day <= 14;
                         if (col.status === 'W3') return day >= 15 && day <= 21;
                         if (col.status === 'W4') return day >= 22;
+                        return false;
+                      }
+                      if (col.status === 'APPROVED') {
+                        // Once approved, motion card does not remain in Approved column; it lives in Weekly (W1-W4)
                         return false;
                       }
                       return mt.status_motion === col.status;
@@ -1349,18 +1393,18 @@ function MotionPageContent() {
                         onDragLeave={(e) => handleDragLeave(e, col.status)}
                         onDrop={(e) => handleDrop(e, col.status)}
                         className={`kanban-column flex-shrink-0 ${
-                          kanbanScroll.columnWidthMode === 'compact' ? 'w-[260px]' : 'w-[320px]'
+                          kanbanScroll.columnWidthMode === 'compact' ? 'w-[260px]' : 'w-[300px]'
                         } scroll-snap-align-start transition-all duration-200 flex flex-col ${
-                          isTargetOver ? 'ring-2 ring-[var(--accent-pink)] bg-[var(--bg-tertiary)]/60 shadow-lg scale-[1.01]' : ''
+                          isTargetOver ? 'ring-2 ring-[var(--accent-focus)] bg-[var(--bg-subtle)] shadow-md scale-[1.01]' : ''
                         } ${isWeekly ? 'border-l-2 border-l-purple-500/30' : ''}`}
                       >
-                        <div className="p-4 flex items-center justify-between border-b border-[var(--border-secondary)]">
+                        <div className="px-3.5 py-3 flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-kanban)] rounded-t-[10px]">
                           <div className="flex items-center gap-2">
-                            <div className="w-2.5 h-2.5 rounded-full" style={{ background: col.color, boxShadow: `0 0 8px ${col.color}` }} />
-                            <span className="text-sm font-bold text-[var(--text-primary)]">{col.label}</span>
+                            <div className="w-2 h-2 rounded-full" style={{ background: col.color }} />
+                            <span className="text-xs font-semibold text-[var(--text-primary)]">{col.label}</span>
                             {isWeekly && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-bold bg-purple-500/10 text-purple-300 border border-purple-500/20">
-                                Weekly (Approved)
+                              <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold bg-[var(--status-submitted-bg)] text-[var(--status-submitted-text)]">
+                                Weekly
                               </span>
                             )}
                           </div>
@@ -1372,14 +1416,14 @@ function MotionPageContent() {
                                   e.stopPropagation();
                                   setMainTab('archive');
                                 }}
-                                className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 hover:underline transition-all cursor-pointer"
+                                className="text-[11px] font-semibold text-[var(--sem-success-text)] hover:underline flex items-center gap-1 transition-all cursor-pointer"
                                 title="Buka Halaman Arsip Terpusat"
                               >
                                 <span>Arsip</span>
                                 <ArrowRight className="w-3 h-3" />
                               </button>
                             )}
-                            <span className="text-xs px-2.5 py-0.5 rounded-md font-semibold bg-[var(--bg-card)] border border-[var(--border-primary)] text-[var(--text-secondary)]">
+                            <span className="text-[11px] px-2 py-0.5 rounded font-mono font-semibold bg-[var(--bg-card)] border border-[var(--border-default)] text-[var(--text-secondary)]">
                               {colTasks.length}
                             </span>
                           </div>
@@ -1392,8 +1436,8 @@ function MotionPageContent() {
                               <Film className="w-8 h-8" style={{ color: isTargetOver ? 'var(--accent-pink)' : 'var(--border-primary)' }} />
                               <p className="text-xs font-medium mt-2" style={{ color: isTargetOver ? 'var(--accent-pink)' : 'var(--text-muted)' }}>
                                 {isTargetOver 
-                                  ? (isWeekly ? 'Lepas di sini untuk menjadwalkan ke minggu ini' : 'Lepas di sini untuk pindah status')
-                                  : (isWeekly ? 'Tidak ada task approved pada minggu ini' : 'Antrean Kosong')}
+                                  ? (isWeekly ? 'Lepas di sini untuk menjadwalkan ke minggu ini' : (col.status === 'APPROVED' ? 'Lepas di sini untuk Approve' : 'Lepas di sini untuk pindah status'))
+                                  : (isWeekly ? 'Tidak ada task approved pada minggu ini' : (col.status === 'APPROVED' ? 'Tarik kartu ke sini untuk Approve' : 'Antrean Kosong'))}
                               </p>
                             </div>
                           )}
@@ -1422,6 +1466,7 @@ function MotionPageContent() {
                                 onSubmit={(id) => setShowSubmitModal(id)}
                                 onRevision={(id) => setShowRevisionModal(id)}
                                 onHandover={(id) => setShowHandoverModal(id)}
+                                onArchive={handleArchiveMotionTask}
                                 onUndo={(id, prevStatus) => handleStatusChange(id, prevStatus)}
                                 onDelete={handleDeleteMotionTask}
                               />
@@ -1950,6 +1995,7 @@ function MotionPageContent() {
                   }}
                   className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer pr-2"
                 >
+                  <option value="all" className="bg-[var(--bg-secondary)]">Semua Tahun</option>
                   {availableArchiveYears.map(y => (
                     <option key={y} value={y} className="bg-[var(--bg-secondary)]">{y}</option>
                   ))}
@@ -1968,6 +2014,7 @@ function MotionPageContent() {
                   }}
                   className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer pr-2"
                 >
+                  <option value="all" className="bg-[var(--bg-secondary)]">Semua Bulan</option>
                   {MONTH_NAMES_ID.map((mName, idx) => (
                     <option key={idx + 1} value={String(idx + 1)} className="bg-[var(--bg-secondary)]">{mName}</option>
                   ))}
@@ -2394,94 +2441,100 @@ function MotionPageContent() {
         </div>
       )}
 
-      {/* ================= MODAL 1: COMPREHENSIVE MOTION DETAIL MODAL ================= */}
-      {showDetail && (
-        <MotionDetailModal
-          motionTask={showDetail}
-          user={user}
-          allUsers={allUsers}
-          allClients={allClients}
-          allTasks={allTasks}
-          initialTab={detailInitialTab}
-          onClose={handleCloseAnyModal}
-          onRefresh={refresh}
-          onAssign={() => switchModal('ASSIGN', { taskId: showDetail.id })}
-          onSubmit={() => switchModal('SUBMIT', { taskId: showDetail.id })}
-          onRevise={() => switchModal('REVISION', { taskId: showDetail.id })}
-          onHandover={() => switchModal('HANDOVER', { taskId: showDetail.id })}
-          onEdit={() => switchModal('EDIT', { taskId: showDetail.id })}
-          onApprove={async () => {
-            await handleStatusChange(showDetail.id, 'APPROVED');
-            handleCloseAnyModal();
-          }}
-        />
-      )}
+      {/* ================= MODALS RENDERED AT BODY LEVEL (FULL VIEWPORT BLUR) ================= */}
+      <ModalPortal>
+        {/* ================= MODAL 1: COMPREHENSIVE MOTION DETAIL MODAL ================= */}
+        {showDetail && (
+          <MotionDetailModal
+            motionTask={showDetail}
+            user={user}
+            allUsers={allUsers}
+            allClients={allClients}
+            allTasks={allTasks}
+            initialTab={detailInitialTab}
+            onClose={handleCloseAnyModal}
+            onRefresh={refresh}
+            onAssign={() => switchModal('ASSIGN', { taskId: showDetail.id })}
+            onSubmit={() => switchModal('SUBMIT', { taskId: showDetail.id })}
+            onRevise={() => switchModal('REVISION', { taskId: showDetail.id })}
+            onHandover={() => switchModal('HANDOVER', { taskId: showDetail.id })}
+            onEdit={() => switchModal('EDIT', { taskId: showDetail.id })}
+            onApprove={async () => {
+              await handleStatusChange(showDetail.id, 'APPROVED');
+              handleCloseAnyModal();
+            }}
+          />
+        )}
 
-      {/* ================= MODAL 2: ASSIGN MOTION PIC MODAL ================= */}
-      {showAssign && (
-        <AssignMotionPicModal
-          motionTaskId={showAssign}
-          currentTask={motionTasks.find(t => t.id === showAssign)}
-          motionUsers={motionUsers}
-          userId={user.id}
-          userRole={user.role_name}
-          targetStatus={assignTargetStatus}
-          onClose={handleCloseAnyModal}
-        />
-      )}
+        {/* ================= MODAL 2: ASSIGN MOTION PIC MODAL ================= */}
+        {showAssign && (
+          <AssignMotionPicModal
+            motionTaskId={showAssign}
+            currentTask={motionTasks.find(t => t.id === showAssign)}
+            motionUsers={motionUsers}
+            userId={user.id}
+            userRole={user.role_name}
+            targetStatus={assignTargetStatus}
+            onClose={handleCloseAnyModal}
+          />
+        )}
 
-      {/* ================= MODAL 3: CREATE / EDIT MOTION REQUEST MODAL ================= */}
-      {showCreateModal && (
-        <MotionFormModal 
-          onClose={handleCloseAnyModal} 
-          userId={user.id} 
-          clients={allClients} 
-          motionUsers={motionUsers} 
-        />
-      )}
-      {showEditModal && (
-        <MotionFormModal 
-          onClose={handleCloseAnyModal} 
-          userId={user.id} 
-          editTaskId={showEditModal} 
-          clients={allClients} 
-          motionUsers={motionUsers} 
-          motionTasks={motionTasks} 
-        />
-      )}
-      
-      {/* ================= MODAL 4: SUBMIT OUTPUT RENDER MODAL ================= */}
-      {showSubmitModal && (
-        <SubmitMotionModal 
-          taskId={typeof showSubmitModal === 'string' ? showSubmitModal : showSubmitModal.taskId} 
-          motionTask={motionTasks.find(m => m.id === (typeof showSubmitModal === 'string' ? showSubmitModal : showSubmitModal.taskId))}
-          targetAfterSubmit={typeof showSubmitModal === 'object' ? showSubmitModal?.targetAfterSubmit : null}
-          onRequestRevision={(mId) => {
-            switchModal('REVISION', { taskId: mId });
-          }}
-          onClose={handleCloseAnyModal} 
-          userId={user.id} 
-        />
-      )}
+        {/* ================= MODAL 3: CREATE / EDIT MOTION REQUEST MODAL ================= */}
+        {showCreateModal && (
+          <MotionFormModal 
+            onClose={handleCloseAnyModal} 
+            userId={user.id} 
+            clients={allClients} 
+            motionUsers={motionUsers} 
+          />
+        )}
+        {showEditModal && (
+          <MotionFormModal 
+            onClose={handleCloseAnyModal} 
+            userId={user.id} 
+            editTaskId={showEditModal} 
+            clients={allClients} 
+            motionUsers={motionUsers} 
+            motionTasks={motionTasks} 
+          />
+        )}
+        
+        {/* ================= MODAL 4: SUBMIT OUTPUT RENDER MODAL ================= */}
+        {showSubmitModal && (
+          <SubmitMotionModal 
+            taskId={typeof showSubmitModal === 'string' ? showSubmitModal : showSubmitModal.taskId} 
+            motionTask={motionTasks.find(m => m.id === (typeof showSubmitModal === 'string' ? showSubmitModal : showSubmitModal.taskId))}
+            targetAfterSubmit={typeof showSubmitModal === 'object' ? showSubmitModal?.targetAfterSubmit : null}
+            onRequestRevision={(mId) => {
+              switchModal('REVISION', { taskId: mId });
+            }}
+            onClose={handleCloseAnyModal} 
+            userId={user.id} 
+          />
+        )}
 
-      {/* ================= MODAL 5: REQUEST MOTION REVISION MODAL ================= */}
-      {showRevisionModal && (
-        <MotionRevisionModal
-          taskId={showRevisionModal}
-          onClose={handleCloseAnyModal}
-          userId={user.id}
-        />
-      )}
+        {/* ================= MODAL 5: REQUEST MOTION REVISION MODAL ================= */}
+        {showRevisionModal && (
+          <MotionRevisionModal
+            taskId={showRevisionModal}
+            onClose={handleCloseAnyModal}
+            userId={user.id}
+          />
+        )}
 
-      {/* ================= MODAL 6: HANDOVER TO OPERATOR MODAL ================= */}
-      {showHandoverModal && (
-        <HandoverModal 
-          taskId={showHandoverModal} 
-          onClose={handleCloseAnyModal} 
-          userId={user.id} 
-          operators={allUsers.filter(u => u.role_name === 'OPERATOR')} 
-        />
-      )}
+        {/* ================= MODAL 6: HANDOVER TO OPERATOR MODAL ================= */}
+        {showHandoverModal && (
+          <HandoverModal 
+            taskId={showHandoverModal} 
+            onClose={handleCloseAnyModal} 
+            onSuccess={async () => {
+              await refresh();
+            }}
+            userId={user.id} 
+            operators={allUsers.filter(u => u.role_name === 'OPERATOR')} 
+          />
+        )}
+      </ModalPortal>
     </div>
   );
 }
@@ -3917,7 +3970,7 @@ function MotionRevisionModal({ taskId, onClose, userId }: { taskId: string, onCl
 }
 
 // ===================== MODAL: HANDOVER TO OPERATOR =====================
-function HandoverModal({ taskId, onClose, userId, operators }: { taskId: string; onClose: () => void; userId: string; operators: UserType[] }) {
+function HandoverModal({ taskId, onClose, onSuccess, userId, operators }: { taskId: string; onClose: () => void; onSuccess?: () => Promise<void> | void; userId: string; operators: UserType[] }) {
   const [operatorId, setOperatorId] = useState(operators[0]?.id || '');
   const [submitting, setSubmitting] = useState(false);
 
@@ -3927,6 +3980,7 @@ function HandoverModal({ taskId, onClose, userId, operators }: { taskId: string;
     setSubmitting(true);
     try {
       await assignOperatorToMotionTask(taskId, operatorId, userId);
+      if (onSuccess) await onSuccess();
       onClose();
     } catch (err: any) {
       alert(`Gagal handover: ${err?.message || err}`);
@@ -4026,15 +4080,16 @@ function MotionFormModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content max-w-2xl w-full" onClick={e => e.stopPropagation()}>
-        <div className="p-6 flex items-center justify-between" style={{ borderBottom: '1px solid var(--border-primary)' }}>
-          <h2 className="text-xl font-bold text-[var(--text-primary)] flex items-center gap-2">
+      <div className="modal-content max-w-2xl w-full max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="p-5 flex items-center justify-between shrink-0" style={{ borderBottom: '1px solid var(--border-primary)' }}>
+          <h2 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-2">
             <Film className="w-5 h-5 text-[var(--accent-pink)]" /> {editTaskId ? 'Edit Motion Request' : 'Create Motion Request'}
           </h2>
           <button onClick={onClose} className="btn-ghost p-1.5 rounded-full"><X className="w-5 h-5" /></button>
         </div>
         
-        <form onSubmit={handleSubmit} className="p-6">
+        <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div className="p-6 overflow-y-auto flex-1 min-h-0">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
             <div className="space-y-1.5">
               <label className="label">Brand <span className="text-red-500">*</span></label>
@@ -4134,8 +4189,9 @@ function MotionFormModal({
               />
             </RequestImageUpload>
           </div>
+          </div>
           
-          <div className="flex justify-end gap-3 pt-4" style={{ borderTop: '1px solid var(--border-primary)' }}>
+          <div className="sticky bottom-0 bg-[var(--bg-secondary)] flex justify-end gap-3 p-4 border-t border-[var(--border-primary)] shrink-0 z-10">
             <button type="button" onClick={onClose} className="btn-secondary">Batal</button>
             <button type="submit" disabled={submitting} className="btn-primary" style={{ background: 'var(--accent-pink)', borderColor: 'var(--accent-pink)' }}>
               {submitting ? 'Menyimpan...' : (editTaskId ? 'Simpan Perubahan' : 'Buat Request')}

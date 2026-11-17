@@ -34,6 +34,19 @@ export function canUserAccessTaskChat(
     return true;
   }
 
+  // 5. Operator check for handed-over / approved / completed assets
+  if (
+    role === 'OPERATOR' &&
+    (task.operator_id === user.id ||
+      task.status_design === 'DESIGN_APPROVED' ||
+      task.status_design === 'TASK_CLOSED' ||
+      task.status_motion === 'APPROVED' ||
+      task.status_motion === 'COMPLETED' ||
+      Boolean(task.operator_status))
+  ) {
+    return true;
+  }
+
   return false;
 }
 

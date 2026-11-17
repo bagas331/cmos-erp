@@ -18,15 +18,19 @@ import {
   ArrowRight,
   Image as ImageIcon,
   Loader2,
-  Trash2
+  Trash2,
+  Archive,
+  Timer
 } from 'lucide-react';
 import {
   TaskWithRelations,
   User as UserType,
   DesignStatus,
   StratStatus,
-  PipelineType
+  PipelineType,
+  OperatorTaskStatus
 } from '@/lib/types';
+import { getDesignProductionTracking } from '@/lib/productivity-engine';
 import { canUserRestoreTask } from '@/lib/archive-engine';
 import {
   formatDisplayDate,
@@ -68,7 +72,21 @@ export interface RequestKanbanCardProps {
   onMoveToMotion?: (taskId: string) => void;
   onRestore?: (taskId: string) => void;
   onHandoverToGD?: (taskId: string) => void;
+  onHandoverToOperator?: (taskId: string) => void;
+  onArchive?: (taskId: string) => void;
   onDelete?: (taskId: string, taskCode?: string, clientName?: string) => void;
+  // Operator Pipeline props
+  isOperatorPipeline?: boolean;
+  operatorStatus?: OperatorTaskStatus;
+  operatorName?: string | null;
+  operatorUsedAt?: string | null;
+  operatorUsedByName?: string | null;
+  operatorUsageNotes?: string | null;
+  canOperatorAct?: boolean;
+  canOperatorRollback?: boolean;
+  onOperatorStartUse?: () => void;
+  onOperatorMarkUsed?: () => void;
+  onOperatorRollback?: () => void;
 }
 
 export function RequestKanbanCard({
@@ -91,7 +109,20 @@ export function RequestKanbanCard({
   onMoveToMotion,
   onRestore,
   onHandoverToGD,
-  onDelete
+  onHandoverToOperator,
+  onArchive,
+  onDelete,
+  isOperatorPipeline = false,
+  operatorStatus,
+  operatorName,
+  operatorUsedAt,
+  operatorUsedByName,
+  operatorUsageNotes,
+  canOperatorAct = false,
+  canOperatorRollback = false,
+  onOperatorStartUse,
+  onOperatorMarkUsed,
+  onOperatorRollback
 }: RequestKanbanCardProps) {
   const [isForwarding, setIsForwarding] = React.useState(false);
   const canDelete = canUserDeleteTask(user, task);
@@ -119,7 +150,8 @@ export function RequestKanbanCard({
   );
 
   const isStrategicPipeline = currentPipeline === 'STRATEGIC';
-  const isDesignPipeline = currentPipeline === 'GD_MOCKUP' || currentPipeline === 'GD_NON_MOCKUP';
+  const isDesignTask = !isStrategicPipeline && task.pipeline_type !== 'STRATEGIC';
+  const designTracking = isDesignTask ? getDesignProductionTracking(task) : null;
 
   const isStrategicTask = task.pipeline_type === 'STRATEGIC' || Boolean(task.requires_strategic_concept && task.status_strat !== 'NOT_REQUIRED');
   const canUserActOnStrat = Boolean(
@@ -144,7 +176,11 @@ export function RequestKanbanCard({
   // Start work action: strictly in design pipelines (NOT in Strategic pipeline)
   const showStartWorkAction = !isReadOnly && !isArchive && !isStrategicPipeline && task.pipeline_type !== 'STRATEGIC' && task.status_design === 'DESIGN_ASSIGNED' && user && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name));
 
-  const hasAnyActions = showMotionAction || showStratActions || showStrategicHandoverAction || showAssignDesignAction || showStartWorkAction;
+  // E-Commerce Handover to Operator & Archive action (in Weekly W1-W4 columns)
+  const isLeadOrAdminOrRequester = Boolean(user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'DESIGNER'].includes(user.role_name));
+  const showEcommerceApprovedActions = !isOperatorPipeline && !isArchive && !task.is_archived && currentPipeline === 'GD_NON_MOCKUP' && (task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED') && isLeadOrAdminOrRequester && (Boolean(onHandoverToOperator) || Boolean(onArchive));
+
+  const hasAnyActions = !isOperatorPipeline && (showMotionAction || showStratActions || showStrategicHandoverAction || showAssignDesignAction || showStartWorkAction || showEcommerceApprovedActions);
 
 
   return (
@@ -153,12 +189,14 @@ export function RequestKanbanCard({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onClick={onClick}
-      className={`kanban-card group transition-all select-none relative flex flex-col justify-between p-3.5 bg-[var(--bg-card)] rounded-xl border border-[var(--border-primary)] ${
-        isMovable ? 'cursor-grab active:cursor-grabbing hover:border-[var(--accent-blue)]' : 'cursor-pointer'
+      className={`kanban-card group transition-all select-none relative flex flex-col justify-between p-3 bg-[var(--bg-card)] rounded-lg border border-[var(--border-card)] ${
+        !isArchive && dueInfo.isOverdue ? 'is-overdue' : ''
+      } ${
+        isMovable ? 'cursor-grab active:cursor-grabbing hover:border-[var(--border-strong)]' : 'cursor-pointer'
       } ${
         isBeingDragged
-          ? 'opacity-40 scale-95 border-dashed border-2 border-[var(--accent-blue)] shadow-xl'
-          : 'hover:shadow-md hover:border-[var(--border-primary)]'
+          ? 'opacity-40 scale-95 border-dashed border-2 border-[var(--accent-focus)] shadow-xl'
+          : 'hover:shadow-sm hover:border-[var(--border-strong)]'
       }`}
     >
       <div>
@@ -172,32 +210,31 @@ export function RequestKanbanCard({
                 <GripVertical className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-40 group-hover:opacity-100 transition-opacity" />
               </span>
             )}
-            <span className="text-xs font-mono font-bold text-[var(--accent-blue)] tracking-tight truncate group-hover:underline">
+            <span className="text-[11px] font-mono font-semibold text-[var(--text-secondary)] tracking-tight truncate group-hover:text-[var(--text-primary)]">
               {task.task_code}
             </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             {isArchive ? (
-              <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="badge status-approved">
+                <span className="badge-dot" />
                 <span>Approved</span>
               </span>
             ) : (
               <>
                 {/* Strategic Concept Badge */}
                 {task.requires_strategic_concept && (
-                  <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                  <span className="badge status-submitted" style={{ fontSize: '9.5px', padding: '1px 6px' }}>
                     Strat: {STRAT_STATUS_LABELS[task.status_strat] || task.status_strat}
                   </span>
                 )}
 
                 {/* Priority Badge */}
                 <span
-                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${priorityInfo.badgeClass}`}
+                  className={`badge ${priorityInfo.badgeClass}`}
                   title={`Priority: ${priorityInfo.label}`}
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full ${priorityInfo.dotClass}`} />
                   <span>{priorityInfo.label}</span>
                 </span>
               </>
@@ -224,11 +261,11 @@ export function RequestKanbanCard({
             ============================================================ */}
         <div className="mb-2.5">
           <div className="flex items-baseline justify-between gap-2">
-            <h4 className="text-[13px] sm:text-sm font-bold text-[var(--text-primary)] leading-tight truncate group-hover:text-[var(--accent-blue)] transition-colors">
+            <h4 className="text-[13px] font-semibold text-[var(--text-primary)] leading-tight truncate">
               {task.client_name}
             </h4>
             {task.client_type && (
-              <span className="text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-tertiary)] text-[var(--text-muted)] border border-[var(--border-secondary)] shrink-0">
+              <span className="text-[9px] uppercase font-semibold tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-subtle)] shrink-0">
                 {task.client_type}
               </span>
             )}
@@ -239,93 +276,74 @@ export function RequestKanbanCard({
         </div>
 
         {/* ============================================================
-            LEVEL 3 & 4: WORK METADATA (Content Type + Source & Qty Chips)
+            TIER 2: WORK METADATA (Structured, Clean & Uncluttered)
             ============================================================ */}
-        <div className="flex flex-wrap items-center gap-1 mb-2">
-          {/* Content Type Chip */}
-          {task.content_type_name && (
-            <span className="inline-flex items-center px-1.5 py-0.2 text-[9.5px] font-semibold rounded bg-[var(--bg-tertiary)] text-[var(--text-primary)] border border-[var(--border-secondary)]">
-              {task.content_type_name}
-            </span>
-          )}
-
-          {/* Source & Qty Chip */}
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 text-[9.5px] font-medium rounded bg-[var(--bg-tertiary)] text-[var(--text-secondary)] border border-[var(--border-secondary)]">
-            <span>{task.task_source || 'Orca'}</span>
-            <span className="opacity-40">·</span>
-            <span className={qtyStatus.hasDiscrepancy ? "text-amber-500 font-bold" : "text-[var(--text-primary)] font-semibold"}>
+        <div className="flex items-center justify-between gap-1.5 py-1 mb-2 text-xs border-y border-[var(--border-secondary)]/50">
+          <div className="flex items-center gap-1.5 min-w-0 truncate">
+            {task.content_type_name && (
+              <span className="font-semibold text-[var(--text-primary)] text-[11px] truncate">
+                {task.content_type_name}
+              </span>
+            )}
+            <span className="text-[var(--text-muted)] text-[10px]">·</span>
+            <span className={`text-[11px] ${qtyStatus.hasDiscrepancy ? 'text-amber-500 font-bold' : 'text-[var(--text-secondary)] font-medium'}`}>
               {qtyStatus.display}
             </span>
-          </span>
+            {task.task_source && (
+              <>
+                <span className="text-[var(--text-muted)] text-[10px]">·</span>
+                <span className="text-[var(--text-muted)] text-[10px]">{task.task_source}</span>
+              </>
+            )}
+            {task.operational_excellence && (
+              <>
+                <span className="text-[var(--text-muted)] text-[10px]">·</span>
+                <span className={`text-[9px] font-bold px-1 py-0.2 rounded border ${EXCELLENCE_COLORS[task.operational_excellence]}`}>
+                  {task.operational_excellence}
+                </span>
+              </>
+            )}
+          </div>
 
-          {/* Quantity Discrepancy Alert Tag */}
-          {qtyStatus.hasDiscrepancy && (
-            <span className="text-[8.5px] font-bold text-amber-500 bg-amber-500/10 border border-amber-500/20 px-1 py-0.2 rounded flex items-center gap-0.5">
-              <AlertTriangle className="w-2.5 h-2.5" />
-              <span>{qtyStatus.remaining} rem</span>
-            </span>
-          )}
-
-          {/* Difficulty Badge (if present) */}
-          {task.design_difficulty && (
-            <span className={`text-[8.5px] font-semibold px-1 py-0.2 rounded border ${DIFFICULTY_COLORS[task.design_difficulty]}`}>
-              {DIFFICULTY_LABELS[task.design_difficulty]}
-            </span>
-          )}
-
-          {/* Operational Excellence Badge (if present) */}
-          {task.operational_excellence && (
-            <span className={`text-[8.5px] font-bold px-1 py-0.2 rounded border ${EXCELLENCE_COLORS[task.operational_excellence]}`}>
-              {task.operational_excellence}
-            </span>
-          )}
-
-          {/* Strategic Deck Link (if available) */}
-          {task.strat_concept_link && (
-            <a
-              href={sanitizeUrl(task.strat_concept_link)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-0.5 text-[8.5px] font-semibold text-purple-300 bg-purple-500/15 border border-purple-500/30 px-1 py-0.2 rounded hover:bg-purple-500/25 transition-colors"
-              title={task.strat_concept_name || "Buka Deck Strategi"}
-            >
-              <Presentation className="w-2.5 h-2.5" />
-              <span>Deck</span>
-              <ExternalLink className="w-2 h-2 opacity-70" />
-            </a>
-          )}
-
-          {/* Final Asset Link (if available) */}
-          {task.final_asset_link && (
-            <a
-              href={sanitizeUrl(task.final_asset_link)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-0.5 text-[8.5px] font-semibold text-blue-300 bg-blue-500/15 border border-blue-500/30 px-1 py-0.2 rounded hover:bg-blue-500/25 transition-colors"
-              title={task.final_asset_name || "Buka Asset Desain GD"}
-            >
-              <ExternalLink className="w-2.5 h-2.5" />
-              <span>Asset</span>
-            </a>
-          )}
-
-          {/* Linkage badge: Strategic Task spawned to design pipeline */}
-          {isStrategicPipeline && task.status_strat === 'APPROVED' && (
-            <span className="inline-flex items-center gap-1 text-[8.5px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1 py-0.2 rounded" title={`Task desain di ${task.task_source === 'ECOMMERCE' ? 'Ecommerce Pipeline' : 'Mockup Pipeline'}`}>
-              <Sparkles className="w-2.5 h-2.5" />
-              <span>{task.task_source === 'ECOMMERCE' ? 'Ecommerce' : 'Mockup'}</span>
-            </span>
-          )}
-
-          {/* Linkage badge: Spawned Design Task from Strategic */}
-          {task.source_strategic_task_id && (
-            <span className="inline-flex items-center gap-1 text-[8.5px] font-semibold text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-1 py-0.2 rounded" title="Dibuat dari Strategic Concept">
-              <Compass className="w-2.5 h-2.5" />
-              <span>From Strat</span>
-            </span>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            {/* Subtle Quick Links to Deck / Asset without big colorful buttons */}
+            {task.strat_concept_link && (
+              <a
+                href={sanitizeUrl(task.strat_concept_link)}
+                target="_blank"
+                rel="noopener noreferrer"
+                draggable={false}
+                onClick={(e) => e.stopPropagation()}
+                className="p-1 rounded bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 transition-colors"
+                title={task.strat_concept_name || 'Buka Deck Strategi'}
+              >
+                <Presentation className="w-3 h-3" />
+              </a>
+            )}
+            {task.final_asset_link && (
+              <a
+                href={sanitizeUrl(task.final_asset_link)}
+                target="_blank"
+                rel="noopener noreferrer"
+                draggable={false}
+                onClick={(e) => e.stopPropagation()}
+                className="p-1 rounded bg-blue-500/10 text-[var(--accent-blue)] hover:bg-blue-500/20 transition-colors"
+                title={task.final_asset_name || 'Buka Asset Desain GD'}
+              >
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+            {task.source_strategic_task_id && (
+              <span className="p-1 text-indigo-400" title="Dibuat dari Strategic Concept">
+                <Compass className="w-3 h-3" />
+              </span>
+            )}
+            {isStrategicPipeline && task.status_strat === 'APPROVED' && (
+              <span className="p-1 text-emerald-400" title={`Task desain di ${task.task_source === 'ECOMMERCE' ? 'Ecommerce Pipeline' : 'Mockup Pipeline'}`}>
+                <Sparkles className="w-3 h-3" />
+              </span>
+            )}
+          </div>
         </div>
 
         {/* ============================================================
@@ -413,6 +431,30 @@ export function RequestKanbanCard({
                   {slaInfo.text}
                 </span>
               </div>
+            </div>
+          )}
+
+          {/* Design Production Timer: Assignment -> Submit */}
+          {designTracking && (
+            <div
+              className={`mt-1.5 flex items-center justify-between text-[10px] px-2 py-0.5 rounded-md border ${
+                designTracking.is_assigned
+                  ? designTracking.is_over_target
+                    ? 'bg-rose-500/10 text-rose-400 border-rose-500/25'
+                    : designTracking.is_submitted
+                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                    : 'bg-blue-500/10 text-blue-400 border-blue-500/25'
+                  : 'bg-[var(--bg-tertiary)] text-[var(--text-muted)] border-[var(--border-secondary)]'
+              }`}
+              title={`Waktu pengerjaan desain dari penugasan s/d submit. Target (${task.design_difficulty || 'LOW'}): ${designTracking.target_label}`}
+            >
+              <span className="font-semibold flex items-center gap-1">
+                <Timer className="w-3 h-3 shrink-0" />
+                <span>Desain ({task.design_difficulty || 'LOW'}):</span>
+              </span>
+              <span className="font-mono font-bold">
+                {designTracking.is_assigned ? designTracking.status_badge_text : `Target: ${designTracking.target_label}`}
+              </span>
             </div>
           )}
         </div>
@@ -623,11 +665,160 @@ export function RequestKanbanCard({
               <Play className="w-3 h-3" /> {isStrategicPipeline ? 'Start GD Work' : 'Start Work'}
             </button>
           )}
+
+          {/* E-Commerce Handover to Operator & Manual Archive Actions */}
+          {showEcommerceApprovedActions && (
+            <div className="w-full flex items-center justify-between gap-1.5 flex-wrap pt-0.5">
+              {task.operator_id ? (
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span className="text-[10px] font-semibold text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20 flex items-center gap-1">
+                    <CheckCircle2 className="w-2.5 h-2.5 text-cyan-400" /> Handover {task.operator_name ? `(${task.operator_name})` : ''}
+                  </span>
+                  {onHandoverToOperator && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onHandoverToOperator(task.id);
+                      }}
+                      className="btn-ghost text-[10px] py-0.5 px-1.5 text-cyan-400 hover:bg-cyan-500/10 rounded font-medium flex items-center gap-1 cursor-pointer"
+                      title="Ganti Operator Handover"
+                    >
+                      <User className="w-2.5 h-2.5" /> Ganti
+                    </button>
+                  )}
+                </div>
+              ) : onHandoverToOperator ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onHandoverToOperator(task.id);
+                  }}
+                  className="btn-ghost text-[11px] py-1 px-2 text-cyan-400 hover:bg-cyan-500/10 border border-cyan-500/25 rounded-md font-medium flex items-center gap-1 cursor-pointer"
+                  title="Alihkan ke Operator (Handover)"
+                >
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>Handover</span>
+                </button>
+              ) : null}
+
+              {onArchive && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onArchive(task.id);
+                  }}
+                  className="btn-ghost text-[11px] py-1 px-2 ml-auto text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/25 rounded-md font-medium flex items-center gap-1 cursor-pointer"
+                  title="Simpan task ini ke Archived Tasks"
+                >
+                  <Archive className="w-3 h-3" />
+                  <span>Archive</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Operator Pipeline Footer */}
+      {isOperatorPipeline && (
+        <div
+          className="mt-2.5 pt-2 border-t border-[var(--border-secondary)] flex flex-col gap-2"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {(operatorName || task.operator_name) && operatorStatus !== 'USED' && (
+            <div className="flex items-center justify-between text-[10px] text-[var(--text-secondary)]">
+              <span className="text-[var(--text-muted)] uppercase font-bold tracking-wider">Operator:</span>
+              <span className="font-semibold text-cyan-400">{operatorName || task.operator_name}</span>
+            </div>
+          )}
+
+          {operatorStatus === 'USED' && (
+            <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] space-y-1">
+              <div className="flex items-center justify-between text-emerald-400 font-semibold">
+                <span className="flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3" /> Telah Digunakan (Used)
+                </span>
+                {operatorUsedAt && <span className="text-[10px] font-normal">{formatDisplayDate(operatorUsedAt)}</span>}
+              </div>
+              {(operatorUsedByName || operatorName || task.operator_name) && (
+                <div className="text-[10px] text-[var(--text-secondary)]">
+                  Oleh: <span className="font-semibold text-[var(--text-primary)]">{operatorUsedByName || operatorName || task.operator_name}</span>
+                </div>
+              )}
+              {operatorUsageNotes && (
+                <p className="text-[10px] text-[var(--text-muted)] italic line-clamp-2 m-0">
+                  &ldquo;{operatorUsageNotes}&rdquo;
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-1.5">
+            {operatorStatus === 'READY' && canOperatorAct && (
+              <>
+                {onOperatorStartUse && (
+                  <button
+                    type="button"
+                    onClick={onOperatorStartUse}
+                    className="flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/25 hover:bg-amber-500/20 flex items-center justify-center gap-1 transition-all cursor-pointer"
+                  >
+                    <Play className="w-3 h-3" /> Mulai Pakai
+                  </button>
+                )}
+                {onOperatorMarkUsed && (
+                  <button
+                    type="button"
+                    onClick={onOperatorMarkUsed}
+                    className="flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-emerald-500 text-white hover:bg-emerald-600 flex items-center justify-center gap-1 transition-all shadow-sm cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Used
+                  </button>
+                )}
+              </>
+            )}
+
+            {operatorStatus === 'IN_USE' && canOperatorAct && (
+              <>
+                {onOperatorRollback && (
+                  <button
+                    type="button"
+                    onClick={onOperatorRollback}
+                    className="py-1.5 px-2 rounded-lg text-[11px] font-medium bg-[var(--bg-secondary)] text-[var(--text-secondary)] border border-[var(--border-primary)] hover:text-[var(--text-primary)] flex items-center gap-1 transition-all cursor-pointer"
+                    title="Kembalikan ke Siap Digunakan"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+                {onOperatorMarkUsed && (
+                  <button
+                    type="button"
+                    onClick={onOperatorMarkUsed}
+                    className="flex-1 py-1.5 px-3 rounded-lg text-[11px] font-bold bg-emerald-500 text-white hover:bg-emerald-600 flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Konfirmasi Used
+                  </button>
+                )}
+              </>
+            )}
+
+            {operatorStatus === 'USED' && canOperatorRollback && onOperatorRollback && (
+              <button
+                type="button"
+                onClick={onOperatorRollback}
+                className="w-full py-1 px-2.5 rounded-lg text-[11px] font-medium bg-[var(--bg-secondary)] text-[var(--text-muted)] border border-[var(--border-primary)] hover:text-amber-400 hover:border-amber-500/30 flex items-center justify-center gap-1 transition-all cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" /> Batalkan Status Used
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       {/* Archive / Restore Footer */}
-      {(isArchive || task.is_archived) && (
+      {!isOperatorPipeline && (isArchive || task.is_archived) && (
         <div className="mt-2.5 pt-2 border-t border-[var(--border-secondary)] flex items-center justify-between gap-2">
           <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
             Arsip ({task.archive_period || 'Selesai'})

@@ -58,17 +58,17 @@ export const DESIGN_STATUS_LABELS: Record<DesignStatus, string> = {
 };
 
 export const DESIGN_STATUS_COLORS: Record<DesignStatus, string> = {
-  DRAFT: 'bg-gray-500/20 text-gray-300 border-gray-500/30',
-  STRAT_PENDING: 'bg-purple-500/20 text-purple-300 border-purple-500/30',
-  DESIGN_UNASSIGNED: 'bg-orange-500/20 text-orange-300 border-orange-500/30',
-  DESIGN_ASSIGNED: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
-  DESIGN_IN_PROGRESS: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
-  DESIGN_SUBMITTED: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-  DESIGN_REVISION: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-  DESIGN_APPROVED: 'bg-green-500/20 text-green-300 border-green-500/30',
-  TASK_CLOSED: 'bg-slate-500/20 text-slate-400 border-slate-500/30',
-  DESIGN_POSTPONE: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
-  DESIGN_CANCEL: 'bg-red-500/20 text-red-400 border-red-500/30',
+  DRAFT: 'status-unassigned',
+  STRAT_PENDING: 'status-submitted',
+  DESIGN_UNASSIGNED: 'status-unassigned',
+  DESIGN_ASSIGNED: 'status-assigned',
+  DESIGN_IN_PROGRESS: 'status-progress',
+  DESIGN_SUBMITTED: 'status-submitted',
+  DESIGN_REVISION: 'status-progress',
+  DESIGN_APPROVED: 'status-approved',
+  TASK_CLOSED: 'status-unassigned',
+  DESIGN_POSTPONE: 'status-overdue',
+  DESIGN_CANCEL: 'status-overdue',
 };
 
 export const MOTION_STATUS_LABELS: Record<MotionStatus, string> = {
@@ -81,12 +81,12 @@ export const MOTION_STATUS_LABELS: Record<MotionStatus, string> = {
 };
 
 export const MOTION_STATUS_COLORS: Record<MotionStatus, string> = {
-  QUEUED: 'bg-orange-500/20 text-orange-300 border-orange-500/30',
-  IN_PROGRESS: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
-  SUBMITTED: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-  REVISION: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-  APPROVED: 'bg-green-500/20 text-green-300 border-green-500/30',
-  COMPLETED: 'bg-slate-500/20 text-slate-400 border-slate-500/30',
+  QUEUED: 'status-unassigned',
+  IN_PROGRESS: 'status-progress',
+  SUBMITTED: 'status-submitted',
+  REVISION: 'status-progress',
+  APPROVED: 'status-approved',
+  COMPLETED: 'status-approved',
 };
 
 export const STRAT_STATUS_LABELS: Record<StratStatus, string> = {
@@ -105,9 +105,9 @@ export const EXCELLENCE_LABELS: Record<OperationalExcellence, string> = {
 };
 
 export const EXCELLENCE_COLORS: Record<OperationalExcellence, string> = {
-  EXCELLENCE: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-  GOOD: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
-  BAD: 'bg-red-500/20 text-red-300 border-red-500/30',
+  EXCELLENCE: 'badge-success',
+  GOOD: 'badge-info',
+  BAD: 'badge-error',
 };
 
 export const DIFFICULTY_LABELS: Record<DesignDifficulty, string> = {
@@ -116,10 +116,16 @@ export const DIFFICULTY_LABELS: Record<DesignDifficulty, string> = {
   HIGH: 'High',
 };
 
+export const GD_TARGET_DURATIONS: Record<DesignDifficulty, { hours: number; minutes: number; label: string }> = {
+  LOW: { hours: 0.5, minutes: 30, label: '30 menit' },
+  MEDIUM: { hours: 1.0, minutes: 60, label: '1 jam' },
+  HIGH: { hours: 2.0, minutes: 120, label: '2 jam' },
+};
+
 export const DIFFICULTY_COLORS: Record<DesignDifficulty, string> = {
-  LOW: 'bg-green-500/20 text-green-300 border-green-500/30',
-  MEDIUM: 'bg-yellow-500/20 text-yellow-300 border-yellow-500/30',
-  HIGH: 'bg-red-500/20 text-red-300 border-red-500/30',
+  LOW: 'prio-low',
+  MEDIUM: 'prio-med',
+  HIGH: 'prio-high',
 };
 
 export const MOTION_DIFFICULTY_LABELS: Record<MotionDifficulty, string> = {
@@ -223,13 +229,23 @@ export const GD_MOCKUP_KANBAN_COLUMNS: { status: DesignStatus; label: string; co
   { status: 'DESIGN_APPROVED', label: 'Approve', color: '#22c55e' },
 ];
 
-export const GD_NON_MOCKUP_KANBAN_COLUMNS: { status: DesignStatus; label: string; color: string }[] = [
+export const GD_NON_MOCKUP_KANBAN_COLUMNS: {
+  status: DesignStatus | WeekPartitionKey | string;
+  label: string;
+  color: string;
+  isWeekly?: boolean;
+  dateRange?: string;
+}[] = [
   { status: 'DESIGN_UNASSIGNED', label: 'Unassigned', color: '#f97316' },
   { status: 'DESIGN_ASSIGNED', label: 'Assigned', color: '#3b82f6' },
   { status: 'DESIGN_IN_PROGRESS', label: 'In Progress', color: '#06b6d4' },
   { status: 'DESIGN_SUBMITTED', label: 'Submitted', color: '#10b981' },
   { status: 'DESIGN_REVISION', label: 'Revision', color: '#f59e0b' },
   { status: 'DESIGN_APPROVED', label: 'Approve', color: '#22c55e' },
+  { status: 'W1', label: 'Week 1 (Tgl 1 - 7)', color: '#a855f7', isWeekly: true, dateRange: 'Tgl 1 - 7' },
+  { status: 'W2', label: 'Week 2 (Tgl 8 - 14)', color: '#8b5cf6', isWeekly: true, dateRange: 'Tgl 8 - 14' },
+  { status: 'W3', label: 'Week 3 (Tgl 15 - 21)', color: '#6366f1', isWeekly: true, dateRange: 'Tgl 15 - 21' },
+  { status: 'W4', label: 'Week 4 (Tgl 22 - Akhir)', color: '#ec4899', isWeekly: true, dateRange: 'Tgl 22 - Akhir' },
 ];
 
 export const MOTION_KANBAN_COLUMNS: {

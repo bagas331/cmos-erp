@@ -185,7 +185,7 @@ function ArchivePageContent() {
         return;
       }
       const isStratTask = t.pipeline_type === 'STRATEGIC' || Boolean(t.requires_strategic_concept);
-      const isArchived = (t.is_archived === true || isTaskDone(t) || t.status_design === 'TASK_CLOSED' || t.status_design === 'DESIGN_APPROVED' || (isStratTask && t.status_strat === 'APPROVED')) && !t.restored_at;
+      const isArchived = (t.is_archived === true || isTaskDone(t) || t.status_design === 'TASK_CLOSED' || t.status_design === 'DESIGN_APPROVED' || Boolean(t.operator_id) || Boolean(t.operator_status) || (isStratTask && t.status_strat === 'APPROVED')) && !t.restored_at;
       if (!isArchived) return;
 
       const pipeline: PipelineType = determineTaskPipeline(t);
@@ -235,7 +235,7 @@ function ArchivePageContent() {
       if (parent?.pipeline_type === 'GD_NON_MOCKUP' || parent?.task_source === 'ECOMMERCE') {
         return;
       }
-      const isArchived = (mt.is_archived === true || isMotionDone(mt) || mt.status_motion === 'COMPLETED' || mt.status_motion === 'APPROVED') && !mt.restored_at;
+      const isArchived = (mt.is_archived === true || isMotionDone(mt) || mt.status_motion === 'COMPLETED' || mt.status_motion === 'APPROVED' || Boolean((mt as any).operator_id) || Boolean(mt.operator_status)) && !mt.restored_at;
       if (!isArchived) return;
       const client = clients.find(c => c.id === mt.client_id);
       const clientName = parent?.client_name || client?.name || 'Unknown Client';

@@ -1,11 +1,17 @@
 import {
   calculateElapsedHours,
+  calculateEffectiveWorkingHours,
   formatFriendlyDuration,
+  formatFriendlyMinutes,
+  formatWorkingHours,
   calculateRevisionHours,
   matchesPeriodFilter,
   calculateTeamProductivity,
   generateProductivityCSV,
-  STANDARD_WEEKLY_HOURS
+  getDesignProductionTracking,
+  GD_TARGET_HOURS_BY_DIFFICULTY,
+  STANDARD_WEEKLY_HOURS,
+  STANDARD_DAILY_HOURS,
 } from '../lib/productivity-engine';
 import {
   TaskWithRelations,
@@ -196,6 +202,65 @@ assert(res.summaryKPIs.total_completed_tasks === 2, 'Test 6b: Total completed ta
 const csv = generateProductivityCSV(res.designerMetrics, res.allTaskRecords, res.summaryKPIs);
 assert(csv.includes('Budi Santoso') && csv.includes('Reza Motion'), 'Test 7: CSV contains designer names');
 assert(csv.includes('Total Poin Selesai') && csv.includes('8.5'), 'Test 7b: CSV contains total points');
+
+// 8. Effective Working Hours (8h/day basis vs 24h calendar)
+const effHours = calculateEffectiveWorkingHours(start, end); // Oct 1 09:00 to Oct 2 13:00 -> 8h (Day 1) + 4h (Day 2) = 12h
+assert(
+  effHours === 12,
+  'Test 8a: Effective working hours converts 28 calendar hours into 12 working hours (8h/day)',
+  `Expected 12, got ${effHours}`
+);
+assert(
+  formatWorkingHours(12) === '12j (1.5 hari kerja)',
+  'Test 8b: formatWorkingHours formats 12h as 1.5 working days',
+  `Got ${formatWorkingHours(12)}`
+);
+
+// 9. Weekly 40-Hour Capacity, Idle Hours, & Assigned -> Approved Breakdown
+const resWeekly = calculateTeamProductivity(mockTasks, mockMotionTasks, mockClients, mockUsers, {
+  year: '2026',
+  month: '10',
+  week: 'W1',
+  teamType: 'ALL',
+});
+const budiWeekly = resWeekly.designerMetrics.find((d) => d.user_id === 'user-gd-1');
+assert(
+  budiWeekly?.capacity_hours === STANDARD_WEEKLY_HOURS,
+  'Test 9a: Single week capacity is 40 hours (8h/day * 5 days)'
+);
+assert(
+  (budiWeekly?.idle_hours ?? 0) > 0 &&
+    Number(((budiWeekly?.total_effective_hours ?? 0) + (budiWeekly?.idle_hours ?? 0)).toFixed(1)) === 40,
+  'Test 9b: Effective hours + Idle hours equals 40-hour weekly capacity',
+  `Effective=${budiWeekly?.total_effective_hours}, Idle=${budiWeekly?.idle_hours}`
+);
+const budiTask = budiWeekly?.tasks[0];
+assert(
+  Boolean(budiTask) &&
+    budiTask!.effective_working_hours < budiTask!.turnaround_hours &&
+    budiTask!.active_production_hours > 0,
+  'Test 9c: Task record separates effective working hours, active production hours, and review wait hours'
+);
+
+// 10. GD Mockup & Ecommerce Target Benchmarks (Low: 30m, Med: 1h, High: 2h)
+assert(GD_TARGET_HOURS_BY_DIFFICULTY.LOW === 0.5, 'Test 10a: GD Low target is 0.5 hours (30 minutes)');
+assert(GD_TARGET_HOURS_BY_DIFFICULTY.MEDIUM === 1.0, 'Test 10b: GD Medium target is 1.0 hour (60 minutes)');
+assert(GD_TARGET_HOURS_BY_DIFFICULTY.HIGH === 2.0, 'Test 10c: GD High target is 2.0 hours (120 minutes)');
+
+assert(formatFriendlyMinutes(30) === '30m', 'Test 10d: Format 30 minutes');
+assert(formatFriendlyMinutes(60) === '1j', 'Test 10e: Format 60 minutes');
+assert(formatFriendlyMinutes(90) === '1j 30m', 'Test 10f: Format 90 minutes');
+
+// 11. Monitoring GD: Assignment -> Submit (bukan sampai approval)
+const gdTracking = getDesignProductionTracking(mockTasks[0]);
+assert(gdTracking.is_assigned, 'Test 11a: Task is marked as assigned');
+assert(gdTracking.is_submitted, 'Test 11b: Task is marked as submitted');
+assert(gdTracking.target_hours === 2.0, 'Test 11c: High difficulty targets 2.0 hours');
+assert(gdTracking.target_label === '2 jam', 'Test 11d: High difficulty label is 2 jam');
+assert(Boolean(budiTask?.design_duration_formatted), 'Test 11e: Task has formatted design duration');
+assert(budiWeekly?.avg_design_duration_formatted !== undefined, 'Test 11f: Designer has average design duration');
+assert(res.summaryKPIs.avg_design_duration_formatted !== undefined, 'Test 11g: Summary KPI has average design duration');
+assert(res.summaryKPIs.overall_on_time_submission_rate !== undefined, 'Test 11h: Summary KPI has on-time submission rate');
 
 console.log('\nALL PRODUCTIVITY ENGINE TESTS PASSED SUCCESSFULLY!');
 

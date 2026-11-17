@@ -14,7 +14,8 @@ import {
   Edit2,
   FileText,
   Image as ImageIcon,
-  Trash2
+  Trash2,
+  Archive
 } from 'lucide-react';
 import {
   MotionStatus,
@@ -22,7 +23,8 @@ import {
   TaskWithRelations,
   User as UserType,
   Client,
-  MotionDifficulty
+  MotionDifficulty,
+  OperatorTaskStatus
 } from '@/lib/types';
 import {
   formatDisplayDate,
@@ -59,9 +61,22 @@ export interface MotionKanbanCardProps {
   onSubmit?: (id: string) => void;
   onRevision?: (id: string) => void;
   onHandover?: (id: string) => void;
+  onArchive?: (id: string) => void;
   onUndo?: (id: string, prevStatus: MotionStatus) => void;
   onRestore?: (id: string) => void;
   onDelete?: (motionTaskId: string, taskCode?: string, clientName?: string) => void;
+  // Operator Pipeline props
+  isOperatorPipeline?: boolean;
+  operatorStatus?: OperatorTaskStatus;
+  operatorName?: string | null;
+  operatorUsedAt?: string | null;
+  operatorUsedByName?: string | null;
+  operatorUsageNotes?: string | null;
+  canOperatorAct?: boolean;
+  canOperatorRollback?: boolean;
+  onOperatorStartUse?: () => void;
+  onOperatorMarkUsed?: () => void;
+  onOperatorRollback?: () => void;
 }
 
 const MOTION_DIFFICULTY_STYLES: Record<string, string> = {
@@ -89,9 +104,21 @@ export function MotionKanbanCard({
   onSubmit,
   onRevision,
   onHandover,
+  onArchive,
   onUndo,
   onRestore,
-  onDelete
+  onDelete,
+  isOperatorPipeline = false,
+  operatorStatus,
+  operatorName,
+  operatorUsedAt,
+  operatorUsedByName,
+  operatorUsageNotes,
+  canOperatorAct = false,
+  canOperatorRollback = false,
+  onOperatorStartUse,
+  onOperatorMarkUsed,
+  onOperatorRollback
 }: MotionKanbanCardProps) {
   const canDelete = canUserDeleteMotionTask(user, mt);
   const isFinished = mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED';
@@ -133,15 +160,15 @@ export function MotionKanbanCard({
   }
 
   const hasAnyActions =
+    !isOperatorPipeline &&
     !isReadOnly &&
     !isArchive &&
-
     ((isLeadOrAdmin && isStandalone) ||
       (mt.status_motion === 'QUEUED' && isLeadOrAdmin) ||
       (mt.status_motion === 'QUEUED' && mt.motion_pic_id && (isUserMotionPic || isLeadOrAdmin)) ||
       ((mt.status_motion === 'IN_PROGRESS' || mt.status_motion === 'REVISION') && (isUserMotionPic || isLeadOrAdmin)) ||
       (mt.status_motion === 'SUBMITTED' && isReviewer) ||
-      (mt.status_motion === 'APPROVED' && isLeadOrAdmin) ||
+      ((mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED') && isLeadOrAdmin) ||
       Boolean(prevUndoStatus));
 
   return (
@@ -150,12 +177,14 @@ export function MotionKanbanCard({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onClick={onClick}
-      className={`kanban-card group transition-all select-none relative flex flex-col justify-between p-3.5 bg-[var(--bg-card)] rounded-xl border border-[var(--border-primary)] ${
-        isMovable ? 'cursor-grab active:cursor-grabbing hover:border-[var(--accent-pink)]' : 'cursor-pointer hover:border-[var(--accent-pink)]'
+      className={`kanban-card group transition-all select-none relative flex flex-col justify-between p-3 bg-[var(--bg-card)] rounded-lg border border-[var(--border-card)] ${
+        !isArchive && dueInfo.isOverdue ? 'is-overdue' : ''
+      } ${
+        isMovable ? 'cursor-grab active:cursor-grabbing hover:border-[var(--border-strong)]' : 'cursor-pointer hover:border-[var(--border-strong)]'
       } ${
         isBeingDragged
-          ? 'opacity-40 scale-95 border-dashed border-2 border-[var(--accent-pink)] shadow-xl'
-          : 'hover:shadow-md hover:border-[var(--border-primary)]'
+          ? 'opacity-40 scale-95 border-dashed border-2 border-[var(--accent-focus)] shadow-xl'
+          : 'hover:shadow-sm hover:border-[var(--border-strong)]'
       }`}
     >
       <div>
@@ -169,42 +198,32 @@ export function MotionKanbanCard({
                 <GripVertical className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-40 group-hover:opacity-100 transition-opacity" />
               </span>
             )}
-            <span className="text-xs font-mono font-bold text-[var(--accent-pink)] tracking-tight truncate group-hover:underline">
+            <span className="text-[11px] font-mono font-semibold text-[var(--text-secondary)] tracking-tight truncate group-hover:text-[var(--text-primary)]">
               {taskCode}
             </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             {isArchive ? (
-              <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="badge status-approved">
+                <span className="badge-dot" />
                 <span>Approved</span>
               </span>
             ) : (
               <>
                 {/* Revision Counter Badge */}
                 {mt.motion_revision_count > 0 && (
-                  <span className="text-[9px] px-1.5 py-0.5 rounded font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                  <span className="badge prio-med" style={{ fontSize: '9.5px', padding: '1px 5px' }}>
                     Rev #{mt.motion_revision_count}
                   </span>
                 )}
 
-                {/* Difficulty Badge */}
+                {/* Priority & Difficulty Unified Badge */}
                 <span
-                  className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border ${
-                    MOTION_DIFFICULTY_STYLES[mt.motion_difficulty] || 'bg-purple-500/10 text-purple-400 border-purple-500/20'
-                  }`}
+                  className={`badge ${priorityInfo.badgeClass}`}
+                  title={`Priority: ${priorityInfo.label} • Difficulty: ${MOTION_DIFFICULTY_LABELS[mt.motion_difficulty] || mt.motion_difficulty}`}
                 >
-                  {MOTION_DIFFICULTY_LABELS[mt.motion_difficulty] || mt.motion_difficulty}
-                </span>
-
-                {/* Priority Badge */}
-                <span
-                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${priorityInfo.badgeClass}`}
-                  title={`Priority: ${priorityInfo.label}`}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full ${priorityInfo.dotClass}`} />
-                  <span>{priorityInfo.label}</span>
+                  <span>{MOTION_DIFFICULTY_LABELS[mt.motion_difficulty] || priorityInfo.label}</span>
                 </span>
               </>
             )}
@@ -230,15 +249,15 @@ export function MotionKanbanCard({
             ============================================================ */}
         <div className="mb-2.5">
           <div className="flex items-baseline justify-between gap-2">
-            <h4 className="text-[13px] sm:text-sm font-bold text-[var(--text-primary)] leading-tight truncate group-hover:text-[var(--accent-pink)] transition-colors">
+            <h4 className="text-[13px] font-semibold text-[var(--text-primary)] leading-tight truncate">
               {clientName}
             </h4>
             {isStandalone ? (
-              <span className="text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-pink-500/10 text-pink-400 border border-pink-500/20 shrink-0">
+              <span className="text-[9px] uppercase font-semibold tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] shrink-0">
                 STANDALONE
               </span>
             ) : mt.parentTask?.client_type ? (
-              <span className="text-[9px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-tertiary)] text-[var(--text-muted)] border border-[var(--border-secondary)] shrink-0">
+              <span className="text-[9px] uppercase font-semibold tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-subtle)] shrink-0">
                 {mt.parentTask.client_type}
               </span>
             ) : null}
@@ -249,76 +268,66 @@ export function MotionKanbanCard({
         </div>
 
         {/* ============================================================
-            LEVEL 3 & 4: WORK METADATA (Platform, Studio, Motion Type Chips)
+            TIER 2: WORK METADATA (Structured, Clean & Uncluttered)
             ============================================================ */}
-        <div className="flex flex-wrap items-center gap-1 mb-2">
-          {/* Platform Chip */}
-          {mt.platform && (
-            <span className="inline-flex items-center px-1.5 py-0.2 text-[9.5px] font-semibold rounded bg-[var(--bg-tertiary)] text-[var(--text-primary)] border border-[var(--border-secondary)]">
-              {mt.platform}
+        <div className="flex items-center justify-between gap-1.5 py-1 mb-2 text-xs border-y border-[var(--border-secondary)]/50">
+          <div className="flex items-center gap-1.5 min-w-0 truncate text-[11px] text-[var(--text-secondary)]">
+            <span className="font-semibold text-[var(--text-primary)]">
+              {mt.platform || 'TikTok'}
             </span>
-          )}
-
-          {/* Studio Chip */}
-          {mt.studio && (
-            <span className="inline-flex items-center px-1.5 py-0.2 text-[9.5px] font-medium rounded bg-pink-500/10 text-pink-400 border border-pink-500/20">
-              {mt.studio}
+            <span className="text-[var(--text-muted)] text-[10px]">·</span>
+            <span className="text-[var(--text-secondary)]">
+              {mt.studio || 'Jakarta'}
             </span>
-          )}
+            {mt.motion_type && (
+              <>
+                <span className="text-[var(--text-muted)] text-[10px]">·</span>
+                <span className="text-[var(--text-muted)] truncate max-w-[120px]">{mt.motion_type}</span>
+              </>
+            )}
+          </div>
 
-          {/* Motion Type Chip */}
-          {mt.motion_type && (
-            <span className="inline-flex items-center px-1.5 py-0.2 text-[9.5px] font-medium rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 truncate max-w-[140px]">
-              {mt.motion_type}
-            </span>
-          )}
-
-          {/* Concept Deck Link Button */}
-          {mt.parentTask?.strat_concept_link && (
-            <a
-              href={sanitizeUrl(mt.parentTask.strat_concept_link)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.2 text-[9px] font-semibold rounded bg-purple-500/10 text-purple-400 border border-purple-500/20 hover:bg-purple-500/20 transition-colors"
-              title={mt.parentTask.strat_concept_name || "Buka Strategic Concept Deck"}
-            >
-              <FileText className="w-2.5 h-2.5" />
-              <span>Deck</span>
-              <ExternalLink className="w-2 h-2 ml-0.5" />
-            </a>
-          )}
-
-          {/* Asset GD Link Button */}
-          {mt.parentTask?.final_asset_link && (
-            <a
-              href={sanitizeUrl(mt.parentTask.final_asset_link)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.2 text-[9px] font-semibold rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 hover:bg-blue-500/20 transition-colors"
-              title={mt.parentTask.final_asset_name || "Buka Asset Desain GD"}
-            >
-              <ExternalLink className="w-2.5 h-2.5" />
-              <span>Asset GD</span>
-            </a>
-          )}
-
-          {/* Render Output Link Button */}
-          {mt.link_motion && (
-            <a
-              href={sanitizeUrl(mt.link_motion)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.2 text-[9px] font-semibold rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20 transition-colors"
-              title="Buka Output Video / Render"
-            >
-              <Film className="w-2.5 h-2.5" />
-              <span>Render</span>
-              <ExternalLink className="w-2 h-2 ml-0.5" />
-            </a>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            {mt.parentTask?.strat_concept_link && (
+              <a
+                href={sanitizeUrl(mt.parentTask.strat_concept_link)}
+                target="_blank"
+                rel="noopener noreferrer"
+                draggable={false}
+                onClick={(e) => e.stopPropagation()}
+                className="p-1 rounded bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 transition-colors"
+                title={mt.parentTask.strat_concept_name || 'Buka Strategic Concept Deck'}
+              >
+                <FileText className="w-3 h-3" />
+              </a>
+            )}
+            {mt.parentTask?.final_asset_link && (
+              <a
+                href={sanitizeUrl(mt.parentTask.final_asset_link)}
+                target="_blank"
+                rel="noopener noreferrer"
+                draggable={false}
+                onClick={(e) => e.stopPropagation()}
+                className="p-1 rounded bg-blue-500/10 text-[var(--accent-blue)] hover:bg-blue-500/20 transition-colors"
+                title={mt.parentTask.final_asset_name || 'Buka Asset Desain GD'}
+              >
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+            {mt.link_motion && (
+              <a
+                href={sanitizeUrl(mt.link_motion)}
+                target="_blank"
+                rel="noopener noreferrer"
+                draggable={false}
+                onClick={(e) => e.stopPropagation()}
+                className="p-1 rounded bg-pink-500/10 text-pink-400 hover:bg-pink-500/20 transition-colors"
+                title={mt.parentTask?.final_asset_name || 'Buka Output Video / Render'}
+              >
+                <Film className="w-3 h-3" />
+              </a>
+            )}
+          </div>
         </div>
 
         {/* ============================================================
@@ -505,12 +514,24 @@ export function MotionKanbanCard({
           )}
 
           {/* Handover / Complete */}
-          {mt.status_motion === 'APPROVED' && isLeadOrAdmin && (
+          {(mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED') && isLeadOrAdmin && onHandover && (
             <button
-              onClick={() => onHandover?.(mt.id)}
+              onClick={() => onHandover(mt.id)}
               className="btn-ghost text-[11px] py-1 px-2 text-cyan-400 font-medium flex items-center gap-1"
+              title="Alihkan ke Operator (Handover)"
             >
-              <CheckCircle2 className="w-3 h-3" /> Handover
+              <CheckCircle2 className="w-3 h-3" /> {mt.operator_id ? 'Ganti Operator' : 'Handover'}
+            </button>
+          )}
+
+          {/* Manual Archive */}
+          {(mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED') && isLeadOrAdmin && onArchive && (
+            <button
+              onClick={() => onArchive(mt.id)}
+              className="btn-ghost text-[11px] py-1 px-2 text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/25 rounded-md font-medium flex items-center gap-1"
+              title="Simpan motion task ini ke Approved Archive"
+            >
+              <Archive className="w-3 h-3" /> Archive
             </button>
           )}
 
@@ -527,8 +548,103 @@ export function MotionKanbanCard({
         </div>
       )}
 
+      {/* Operator Pipeline Footer */}
+      {isOperatorPipeline && (
+        <div
+          className="mt-2.5 pt-2 border-t border-[var(--border-secondary)] flex flex-col gap-2"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {operatorName && operatorStatus !== 'USED' && (
+            <div className="flex items-center justify-between text-[10px] text-[var(--text-secondary)]">
+              <span className="text-[var(--text-muted)] uppercase font-bold tracking-wider">Operator:</span>
+              <span className="font-semibold text-cyan-400">{operatorName}</span>
+            </div>
+          )}
+
+          {operatorStatus === 'USED' && (
+            <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] space-y-1">
+              <div className="flex items-center justify-between text-emerald-400 font-semibold">
+                <span className="flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3" /> Telah Digunakan (Used)
+                </span>
+                {operatorUsedAt && <span className="text-[10px] font-normal">{formatDisplayDate(operatorUsedAt)}</span>}
+              </div>
+              {(operatorUsedByName || operatorName) && (
+                <div className="text-[10px] text-[var(--text-secondary)]">
+                  Oleh: <span className="font-semibold text-[var(--text-primary)]">{operatorUsedByName || operatorName}</span>
+                </div>
+              )}
+              {operatorUsageNotes && (
+                <p className="text-[10px] text-[var(--text-muted)] italic line-clamp-2 m-0">
+                  &ldquo;{operatorUsageNotes}&rdquo;
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-1.5">
+            {operatorStatus === 'READY' && canOperatorAct && (
+              <>
+                {onOperatorStartUse && (
+                  <button
+                    type="button"
+                    onClick={onOperatorStartUse}
+                    className="flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/25 hover:bg-amber-500/20 flex items-center justify-center gap-1 transition-all cursor-pointer"
+                  >
+                    <Play className="w-3 h-3" /> Mulai Pakai
+                  </button>
+                )}
+                {onOperatorMarkUsed && (
+                  <button
+                    type="button"
+                    onClick={onOperatorMarkUsed}
+                    className="flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-emerald-500 text-white hover:bg-emerald-600 flex items-center justify-center gap-1 transition-all shadow-sm cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Used
+                  </button>
+                )}
+              </>
+            )}
+
+            {operatorStatus === 'IN_USE' && canOperatorAct && (
+              <>
+                {onOperatorRollback && (
+                  <button
+                    type="button"
+                    onClick={onOperatorRollback}
+                    className="py-1.5 px-2 rounded-lg text-[11px] font-medium bg-[var(--bg-secondary)] text-[var(--text-secondary)] border border-[var(--border-primary)] hover:text-[var(--text-primary)] flex items-center gap-1 transition-all cursor-pointer"
+                    title="Kembalikan ke Siap Digunakan"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+                {onOperatorMarkUsed && (
+                  <button
+                    type="button"
+                    onClick={onOperatorMarkUsed}
+                    className="flex-1 py-1.5 px-3 rounded-lg text-[11px] font-bold bg-emerald-500 text-white hover:bg-emerald-600 flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Konfirmasi Used
+                  </button>
+                )}
+              </>
+            )}
+
+            {operatorStatus === 'USED' && canOperatorRollback && onOperatorRollback && (
+              <button
+                type="button"
+                onClick={onOperatorRollback}
+                className="w-full py-1 px-2.5 rounded-lg text-[11px] font-medium bg-[var(--bg-secondary)] text-[var(--text-muted)] border border-[var(--border-primary)] hover:text-amber-400 hover:border-amber-500/30 flex items-center justify-center gap-1 transition-all cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" /> Batalkan Status Used
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Archive / Restore Footer */}
-      {(isArchive || mt.is_archived) && (
+      {!isOperatorPipeline && (isArchive || mt.is_archived) && (
         <div className="mt-2.5 pt-2 border-t border-[var(--border-secondary)] flex items-center justify-between gap-2">
           <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
             Arsip Motion ({mt.archive_period || 'Selesai'})

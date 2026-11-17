@@ -10,7 +10,7 @@ import {
   CreateTaskInput, AssignTaskInput, HandoverStrategicToGDInput, SubmitTaskInput, RevisionInput,
   DesignStatus, MotionStatus, AuditAction, StratStatus, SubmitStrategicInput, MotionDifficulty, RoleName, DesignDifficulty,
   NotificationType, PipelineType, CampaignName, TaskAttachment,
-  WeeklyIssue, CreateWeeklyIssueInput
+  WeeklyIssue, CreateWeeklyIssueInput, OperatorTaskStatus, OperatorTaskItem
 } from './types';
 
 import {
@@ -961,7 +961,9 @@ export function addComment(
   taskId: string, 
   userId: string, 
   content: string,
-  attachment?: { url: string; type: 'image' | 'video' | 'file'; name?: string }
+  attachment?: { url: string; type: 'image' | 'video' | 'file'; name?: string },
+  customId?: string,
+  skipSideEffects?: boolean
 ): TaskComment {
   const comments = getComments();
   const user = getUserById(userId);
@@ -989,8 +991,10 @@ export function addComment(
     throw new Error('Pesan atau lampiran tidak boleh kosong');
   }
 
+  const targetId = customId || generateUUID();
+
   const newComment: TaskComment = {
-    id: generateUUID(),
+    id: targetId,
     task_id: taskId,
     request_id: taskId,
     user_id: userId,
@@ -1013,10 +1017,15 @@ export function addComment(
     created_at: now(),
   };
 
-  comments.push(newComment);
+  const existingIdx = comments.findIndex(c => c.id === targetId);
+  if (existingIdx !== -1) {
+    comments[existingIdx] = newComment;
+  } else {
+    comments.push(newComment);
+  }
   setStore(STORE_KEYS.comments, comments);
 
-  if (task) {
+  if (task && !skipSideEffects) {
     const recipients = getInvolvedUserIds(task, userId);
     const senderName = user?.full_name || 'User';
     const mediaLabel = validatedAttachment?.type === 'image' ? ' [Gambar]' : validatedAttachment?.type === 'video' ? ' [Video]' : '';
@@ -1053,10 +1062,56 @@ export function addComment(
 export function editComment(
   commentId: string,
   userId: string,
-  newContent: string
+  newContent: string,
+  fallbackMeta?: {
+    task_id?: string;
+    user_id?: string;
+    user_name?: string;
+    user_avatar?: string;
+    user_role?: RoleName;
+    created_at?: string;
+    attachment_url?: string | null;
+    attachment_type?: 'image' | 'video' | 'file' | null;
+    attachment_name?: string | null;
+    read_by?: string[];
+  }
 ): TaskComment {
   const comments = getComments();
-  const cmt = comments.find(c => c.id === commentId);
+  let cmt = comments.find(c => c.id === commentId);
+
+  if (!cmt && fallbackMeta && fallbackMeta.task_id) {
+    if (fallbackMeta.user_id && fallbackMeta.user_id !== userId) {
+      throw new Error('Hanya penulis yang berhak mengedit pesan ini');
+    }
+    const user = getUserById(userId);
+    const resolvedName = fallbackMeta.user_name || (user ? user.full_name : 'User');
+    const resolvedAvatar = fallbackMeta.user_avatar || (user ? user.avatar_initials : resolvedName.substring(0, 2).toUpperCase());
+    cmt = {
+      id: commentId,
+      task_id: fallbackMeta.task_id,
+      request_id: fallbackMeta.task_id,
+      user_id: userId,
+      sender_id: userId,
+      user_name: resolvedName,
+      sender_name: resolvedName,
+      user_avatar: resolvedAvatar,
+      user_role: fallbackMeta.user_role || user?.role_name,
+      content: '',
+      message: '',
+      attachment_url: fallbackMeta.attachment_url || null,
+      attachment_type: fallbackMeta.attachment_type || null,
+      attachment_name: fallbackMeta.attachment_name || null,
+      is_edited: true,
+      edited_at: now(),
+      is_deleted: false,
+      deleted_at: null,
+      deleted_by: null,
+      read_by: fallbackMeta.read_by || [userId],
+      created_at: fallbackMeta.created_at || now(),
+    };
+    comments.push(cmt);
+  }
+
   if (!cmt) throw new Error('Pesan tidak ditemukan');
 
   if (cmt.user_id !== userId) {
@@ -1071,6 +1126,7 @@ export function editComment(
   if (!val.valid) throw new Error(val.error || 'Konten tidak valid');
 
   cmt.content = val.content;
+  cmt.message = val.content;
   cmt.is_edited = true;
   cmt.edited_at = now();
 
@@ -1257,7 +1313,7 @@ export function createTask(input: CreateTaskInput, createdBy: string): CreativeT
     status_strat: requiresStrategic ? 'PENDING' : 'NOT_REQUIRED',
     strat_revision_count: 0,
     design_pic_id: input.design_pic_id || null,
-    design_difficulty: null,
+    design_difficulty: input.design_difficulty || 'LOW',
     design_revision_count: 0,
     status_design: requiresStrategic ? 'STRAT_PENDING' : 'DESIGN_UNASSIGNED',
     motion_readiness: 'WAITING_ASSET_GD',
@@ -1449,6 +1505,9 @@ export function editTask(taskId: string, input: CreateTaskInput, editedBy: strin
     task.strat_pic_id = (task.requires_strategic_concept && rawStratPicIds.length > 0) ? rawStratPicIds[0] : null;
     task.strat_pic_ids = rawStratPicIds;
   }
+  if (input.design_difficulty !== undefined) {
+    task.design_difficulty = input.design_difficulty;
+  }
   if (input.design_pic_id !== undefined) {
     const oldDesignPicId = task.design_pic_id;
     task.design_pic_id = input.design_pic_id || null;
@@ -1472,7 +1531,10 @@ export function editTask(taskId: string, input: CreateTaskInput, editedBy: strin
   }
   task.updated_at = now();
 
-  tasks[idx] = task;
+  const updatedIdx = tasks.findIndex(t => t.id === taskId);
+  if (updatedIdx !== -1) {
+    tasks[updatedIdx] = task;
+  }
   setStore(STORE_KEYS.tasks, tasks);
 
   const client = getClientById(input.client_id);
@@ -1527,7 +1589,10 @@ export function assignTask(taskId: string, input: AssignTaskInput, assignedBy: s
   }
 
   task.updated_at = now();
-  tasks[idx] = task;
+  const updatedIdx = tasks.findIndex(t => t.id === taskId);
+  if (updatedIdx !== -1) {
+    tasks[updatedIdx] = task;
+  }
   setStore(STORE_KEYS.tasks, tasks);
 
   const designer = input.design_pic_id ? getUserById(input.design_pic_id) : null;
@@ -1576,7 +1641,7 @@ export function updateStratStatus(
   newStatus: StratStatus,
   userId: string
 ): { success: boolean; task?: CreativeTask; spawnedTask?: CreativeTask } {
-  const tasks = getTasks();
+  let tasks = getTasks();
   const idx = tasks.findIndex(t => t.id === taskId);
   if (idx === -1) return { success: false };
 
@@ -1721,9 +1786,23 @@ export function updateStratStatus(
     } else {
       spawnedTask = tasks.find(t => t.id === task.spawned_design_task_id);
     }
+  } else if (beforeState.status_strat === 'APPROVED') {
+    // Rolled back from APPROVED to REVIEW or REVISION
+    task.status_design = 'STRAT_PENDING';
+    task.approved_at = undefined;
+
+    // Opsi A: Delete the spawned GD task if exists
+    if (task.spawned_design_task_id) {
+      const spawnedId = task.spawned_design_task_id;
+      task.spawned_design_task_id = undefined;
+      tasks = tasks.filter(t => t.id !== spawnedId && t.source_strategic_task_id !== taskId);
+    }
   }
 
-  tasks[idx] = task;
+  const updatedIdx = tasks.findIndex(t => t.id === taskId);
+  if (updatedIdx !== -1) {
+    tasks[updatedIdx] = task;
+  }
   setStore(STORE_KEYS.tasks, tasks);
 
   addAuditLog('creative_tasks', task.task_code, newStatus === 'APPROVED' ? 'APPROVE' : 'STATUS_TRANSITION', userId, beforeState, {
@@ -1977,7 +2056,10 @@ export function submitStrategicConcept(taskId: string, input: SubmitStrategicInp
   }
   task.updated_at = now();
 
-  tasks[idx] = task;
+  const updatedIdx = tasks.findIndex(t => t.id === taskId);
+  if (updatedIdx !== -1) {
+    tasks[updatedIdx] = task;
+  }
   setStore(STORE_KEYS.tasks, tasks);
 
   addAuditLog('creative_tasks', task.task_code, 'SUBMIT', userId, null, {
@@ -2050,16 +2132,22 @@ export function updateTaskStatus(taskId: string, newStatus: DesignStatus, userId
   }
 
   // If submitted, calculate SLA
-  if (newStatus === 'DESIGN_SUBMITTED' && !task.submission_date) {
-    const submissionDate = formatDate(new Date());
-    task.submission_date = submissionDate;
-    const holidays = getHolidays();
-    const workingDays = calculateBusinessDays(task.req_date, submissionDate, holidays);
-    task.sla_working_days = workingDays;
-    task.operational_excellence = workingDays !== null ? evaluateOperationalExcellence(workingDays) : null;
+  if (newStatus === 'DESIGN_SUBMITTED') {
+    task.submitted_at = task.submitted_at || now();
+    if (!task.submission_date) {
+      const submissionDate = formatDate(new Date());
+      task.submission_date = submissionDate;
+      const holidays = getHolidays();
+      const workingDays = calculateBusinessDays(task.req_date, submissionDate, holidays);
+      task.sla_working_days = workingDays;
+      task.operational_excellence = workingDays !== null ? evaluateOperationalExcellence(workingDays) : null;
+    }
   }
 
-  tasks[idx] = task;
+  const updatedIdx = tasks.findIndex(t => t.id === taskId);
+  if (updatedIdx !== -1) {
+    tasks[updatedIdx] = task;
+  }
   setStore(STORE_KEYS.tasks, tasks);
 
   addAuditLog(
@@ -2090,6 +2178,7 @@ export function submitTask(taskId: string, input: SubmitTaskInput, userId: strin
   task.final_asset_link = input.final_asset_link;
   task.status_design = 'DESIGN_SUBMITTED';
   task.submission_date = formatDate(new Date());
+  task.submitted_at = task.submitted_at || now();
   task.updated_at = now();
 
   const holidays = getHolidays();
@@ -2097,7 +2186,10 @@ export function submitTask(taskId: string, input: SubmitTaskInput, userId: strin
   task.sla_working_days = workingDays;
   task.operational_excellence = workingDays !== null ? evaluateOperationalExcellence(workingDays) : null;
 
-  tasks[idx] = task;
+  const updatedIdx = tasks.findIndex(t => t.id === taskId);
+  if (updatedIdx !== -1) {
+    tasks[updatedIdx] = task;
+  }
   setStore(STORE_KEYS.tasks, tasks);
 
   addAuditLog('creative_tasks', task.task_code, 'SUBMIT', userId,
@@ -2125,7 +2217,7 @@ export function submitTask(taskId: string, input: SubmitTaskInput, userId: strin
 }
 
 export function requestRevision(taskId: string, input: RevisionInput, requestedBy: string): void {
-  const tasks = getTasks();
+  let tasks = getTasks();
   const idx = tasks.findIndex(t => t.id === taskId);
   if (idx === -1) return;
 
@@ -2152,6 +2244,16 @@ export function requestRevision(taskId: string, input: RevisionInput, requestedB
     task.strat_revision_count = (task.strat_revision_count || 0) + 1;
     task.status_strat = 'REVISION';
     task.pipeline_type = 'STRATEGIC';
+    task.status_design = 'STRAT_PENDING';
+    task.approved_at = undefined;
+
+    // Opsi A: Delete spawned GD task if exists
+    if (task.spawned_design_task_id) {
+      const spawnedId = task.spawned_design_task_id;
+      task.spawned_design_task_id = undefined;
+      const filtered = tasks.filter(t => t.id !== spawnedId && t.source_strategic_task_id !== taskId);
+      tasks = filtered;
+    }
   } else {
     assetName = task.final_asset_name || null;
     assetLink = task.final_asset_link || null;
@@ -2162,7 +2264,10 @@ export function requestRevision(taskId: string, input: RevisionInput, requestedB
   }
   task.updated_at = now();
 
-  tasks[idx] = task;
+  const updatedIdx = tasks.findIndex(t => t.id === taskId);
+  if (updatedIdx !== -1) {
+    tasks[updatedIdx] = task;
+  }
   setStore(STORE_KEYS.tasks, tasks);
 
   const revisions = getRevisions();
@@ -2516,7 +2621,7 @@ export function submitMotionTask(motionTaskId: string, linkMotion: string, notes
   setStore(STORE_KEYS.motionTasks, motionTasks);
 }
 
-export function assignMotionPic(motionTaskId: string, motionPicId: string, userId?: string): void {
+export function assignMotionPic(motionTaskId: string, motionPicId: string, userId?: string, difficulty?: MotionDifficulty): void {
   if (!motionPicId) return;
   const motionTasks = getMotionTasks();
   const idx = motionTasks.findIndex(mt => mt.id === motionTaskId);
@@ -2524,6 +2629,9 @@ export function assignMotionPic(motionTaskId: string, motionPicId: string, userI
 
   motionTasks[idx].motion_pic_id = motionPicId;
   motionTasks[idx].assigned_at = motionTasks[idx].assigned_at || now();
+  if (difficulty) {
+    motionTasks[idx].motion_difficulty = difficulty;
+  }
   motionTasks[idx].status_motion = 'IN_PROGRESS';
   motionTasks[idx].updated_at = now();
   setStore(STORE_KEYS.motionTasks, motionTasks);
@@ -2660,6 +2768,73 @@ export function requestMotionRevision(
   });
 }
 
+export function updateTaskDueDate(taskId: string, dueDate: string, userId?: string): CreativeTask | undefined {
+  const tasks = getTasks();
+  const idx = tasks.findIndex(t => t.id === taskId);
+  if (idx === -1) return undefined;
+
+  const task = tasks[idx];
+  const oldDate = task.due_date;
+  task.due_date = dueDate;
+  task.updated_at = now();
+  tasks[idx] = task;
+  setStore(STORE_KEYS.tasks, tasks);
+
+  const motionTasks = getMotionTasks();
+  const mIdx = motionTasks.findIndex(mt => mt.task_id === taskId);
+  if (mIdx !== -1) {
+    motionTasks[mIdx].due_date = dueDate;
+    motionTasks[mIdx].updated_at = now();
+    setStore(STORE_KEYS.motionTasks, motionTasks);
+  }
+
+  if (userId) {
+    addAuditLog('tasks', task.id, 'UPDATE', userId, { due_date: oldDate }, { due_date: dueDate });
+  }
+
+  return task;
+}
+
+export function assignOperatorToTask(taskId: string, operatorId: string, userId: string): void {
+  const tasks = getTasks();
+  const idx = tasks.findIndex(t => t.id === taskId);
+  if (idx === -1) return;
+
+  const task = tasks[idx];
+  const oldStatus = task.status_design;
+  const timestamp = now();
+  task.status_design = 'TASK_CLOSED';
+  task.operator_id = operatorId;
+  if (!task.operator_status) {
+    task.operator_status = 'READY';
+  }
+  if (!task.approved_at) {
+    task.approved_at = timestamp;
+  }
+  task.is_archived = true;
+  task.archived_at = timestamp;
+  task.archived_by = userId || 'system';
+  task.archive_period = computeArchivePeriod(task.approved_at || timestamp);
+  task.archive_reason = 'Handover to Operator Pipeline';
+  task.restored_at = null;
+  task.restored_by = null;
+  task.updated_at = timestamp;
+  tasks[idx] = task;
+  setStore(STORE_KEYS.tasks, tasks);
+
+  if (operatorId) {
+    addNotification(
+      operatorId,
+      'Task Handover ke Operator',
+      `Task ${task.task_code} (${task.campaign_name}) telah dialihkan kepada Anda.`,
+      'info',
+      '/dashboard/tasks?pipeline=GD_NON_MOCKUP&section=archive'
+    );
+  }
+
+  addAuditLog('tasks', task.id, 'STATUS_TRANSITION', userId || 'system', { status: oldStatus }, { status: 'TASK_CLOSED', operator_id: operatorId, operator_status: task.operator_status, is_archived: true });
+}
+
 export function assignOperatorToMotionTask(motionTaskId: string, operatorId: string, userId: string): void {
   const motionTasks = getMotionTasks();
   const idx = motionTasks.findIndex(mt => mt.id === motionTaskId);
@@ -2667,10 +2842,21 @@ export function assignOperatorToMotionTask(motionTaskId: string, operatorId: str
 
   const mt = motionTasks[idx];
   const oldStatus = mt.status_motion;
+  const timestamp = now();
   mt.status_motion = 'COMPLETED';
   (mt as any).operator_id = operatorId;
-  mt.updated_at = now();
-  if (!mt.approved_at) mt.approved_at = now();
+  if (!mt.operator_status) {
+    mt.operator_status = 'READY';
+  }
+  if (!mt.approved_at) mt.approved_at = timestamp;
+  mt.is_archived = true;
+  mt.archived_at = timestamp;
+  mt.archived_by = userId || 'system';
+  mt.archive_period = computeArchivePeriod(mt.approved_at || timestamp);
+  mt.archive_reason = 'Handover to Operator Pipeline';
+  mt.restored_at = null;
+  mt.restored_by = null;
+  mt.updated_at = timestamp;
   motionTasks[idx] = mt;
   setStore(STORE_KEYS.motionTasks, motionTasks);
 
@@ -2679,13 +2865,248 @@ export function assignOperatorToMotionTask(motionTaskId: string, operatorId: str
     const tIdx = tasks.findIndex(t => t.id === mt.task_id);
     if (tIdx !== -1) {
       tasks[tIdx].operator_id = operatorId;
+      if (!tasks[tIdx].operator_status) {
+        tasks[tIdx].operator_status = 'READY';
+      }
       tasks[tIdx].status_design = 'TASK_CLOSED';
-      tasks[tIdx].updated_at = now();
+      if (!tasks[tIdx].approved_at) tasks[tIdx].approved_at = timestamp;
+      tasks[tIdx].is_archived = true;
+      tasks[tIdx].archived_at = timestamp;
+      tasks[tIdx].archive_period = computeArchivePeriod(tasks[tIdx].approved_at || timestamp);
+      tasks[tIdx].archive_reason = 'Handover to Operator Pipeline';
+      tasks[tIdx].restored_at = null;
+      tasks[tIdx].restored_by = null;
+      tasks[tIdx].updated_at = timestamp;
       setStore(STORE_KEYS.tasks, tasks);
     }
   }
 
+  if (operatorId) {
+    addNotification(
+      operatorId,
+      'Motion Handover ke Operator',
+      `Motion task #${mt.id.substring(0, 8)} telah dialihkan kepada Anda.`,
+      'info',
+      '/dashboard/motion?section=archive'
+    );
+  }
+
   addAuditLog('motion_tasks', mt.id, 'STATUS_TRANSITION', userId, { status: oldStatus }, { status: 'COMPLETED', operator_id: operatorId });
+}
+
+export function updateOperatorTaskStatus(
+  id: string,
+  sourceType: 'GRAPHIC_DESIGN' | 'MOTION',
+  operatorStatus: OperatorTaskStatus,
+  operatorId?: string,
+  notes?: string,
+  usedAt?: string,
+  userId?: string
+): void {
+  const timestamp = now();
+  const validOperatorId = operatorId && operatorId.trim() !== '' ? operatorId : null;
+
+  if (sourceType === 'GRAPHIC_DESIGN') {
+    const tasks = getTasks();
+    const idx = tasks.findIndex(t => t.id === id);
+    if (idx === -1) return;
+
+    const oldStatus = tasks[idx].operator_status || (tasks[idx].status_design === 'TASK_CLOSED' && tasks[idx].operator_id ? 'USED' : 'READY');
+    tasks[idx].operator_status = operatorStatus;
+    if (validOperatorId) {
+      tasks[idx].operator_id = validOperatorId;
+    }
+
+    if (operatorStatus === 'USED') {
+      tasks[idx].used_at = usedAt || timestamp;
+      tasks[idx].used_by = validOperatorId || userId || null;
+      tasks[idx].usage_notes = notes || null;
+      tasks[idx].status_design = 'TASK_CLOSED';
+    } else if (operatorStatus === 'READY') {
+      if (tasks[idx].status_design === 'TASK_CLOSED') {
+        tasks[idx].status_design = 'DESIGN_APPROVED';
+      }
+      tasks[idx].used_at = null;
+      tasks[idx].usage_notes = null;
+    }
+
+    tasks[idx].updated_at = timestamp;
+    setStore(STORE_KEYS.tasks, tasks);
+
+    addAuditLog('tasks', id, 'STATUS_TRANSITION', userId || 'system', { operator_status: oldStatus }, { operator_status: operatorStatus, operator_id: validOperatorId, used_at: usedAt, notes });
+  } else {
+    const motionTasks = getMotionTasks();
+    const idx = motionTasks.findIndex(mt => mt.id === id);
+    if (idx === -1) return;
+
+    const oldStatus = motionTasks[idx].operator_status || (motionTasks[idx].status_motion === 'COMPLETED' && motionTasks[idx].operator_id ? 'USED' : 'READY');
+    motionTasks[idx].operator_status = operatorStatus;
+    if (validOperatorId) {
+      motionTasks[idx].operator_id = validOperatorId;
+    }
+
+    if (operatorStatus === 'USED') {
+      motionTasks[idx].used_at = usedAt || timestamp;
+      motionTasks[idx].used_by = validOperatorId || userId || null;
+      motionTasks[idx].usage_notes = notes || null;
+      motionTasks[idx].status_motion = 'COMPLETED';
+
+      if (motionTasks[idx].task_id) {
+        const tasks = getTasks();
+        const tIdx = tasks.findIndex(t => t.id === motionTasks[idx].task_id);
+        if (tIdx !== -1) {
+          tasks[tIdx].operator_id = validOperatorId;
+          tasks[tIdx].operator_status = 'USED';
+          tasks[tIdx].used_at = usedAt || timestamp;
+          tasks[tIdx].used_by = validOperatorId || userId || null;
+          tasks[tIdx].usage_notes = notes || null;
+          tasks[tIdx].status_design = 'TASK_CLOSED';
+          tasks[tIdx].updated_at = timestamp;
+          setStore(STORE_KEYS.tasks, tasks);
+        }
+      }
+    } else if (operatorStatus === 'READY') {
+      if (motionTasks[idx].status_motion === 'COMPLETED') {
+        motionTasks[idx].status_motion = 'APPROVED';
+      }
+      motionTasks[idx].used_at = null;
+      motionTasks[idx].usage_notes = null;
+    }
+
+    motionTasks[idx].updated_at = timestamp;
+    setStore(STORE_KEYS.motionTasks, motionTasks);
+
+    addAuditLog('motion_tasks', id, 'STATUS_TRANSITION', userId || 'system', { operator_status: oldStatus }, { operator_status: operatorStatus, operator_id: validOperatorId, used_at: usedAt, notes });
+  }
+}
+
+export function getOperatorTaskItems(): OperatorTaskItem[] {
+  const allTasks = getAllTasksWithRelations();
+  const allMotion = getMotionTasks();
+  const users = getUsers();
+  const clients = getClients();
+
+  const userMap = new Map(users.map(u => [u.id, u.full_name]));
+  const clientMap = new Map(clients.map(c => [c.id, c.name]));
+
+  const items: OperatorTaskItem[] = [];
+
+  // 1. Process Graphic Design approved tasks (including handed over / archived)
+  const approvedTasks = allTasks.filter(t => 
+    t.status_design === 'DESIGN_APPROVED' || 
+    t.status_design === 'TASK_CLOSED' || 
+    Boolean(t.operator_id) || 
+    Boolean(t.operator_status)
+  );
+
+  for (const t of approvedTasks) {
+    const rawStatus = t.operator_status;
+    let operatorStatus: OperatorTaskStatus = 'READY';
+    if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
+      operatorStatus = rawStatus;
+    } else if (t.status_design === 'TASK_CLOSED' && t.operator_id) {
+      operatorStatus = 'USED';
+    }
+
+    const operatorName = t.operator_id ? (userMap.get(t.operator_id) || t.operator_name || 'Operator') : null;
+    const usedByName = t.used_by ? (userMap.get(t.used_by) || operatorName || null) : null;
+    const designerName = t.design_pic_id ? (userMap.get(t.design_pic_id) || t.design_pic_name || null) : (t.design_pic_name || null);
+
+    items.push({
+      id: t.id,
+      source_type: 'GRAPHIC_DESIGN',
+      task_code: t.task_code,
+      title: t.campaign_name || t.task_code,
+      campaign_name: t.campaign_name || 'BAU',
+      client_id: t.client_id || null,
+      client_name: t.client_name || clientMap.get(t.client_id) || 'Unknown Brand',
+      platform: t.platform || 'OTHER',
+      pipeline_type: t.pipeline_type || 'GD_MOCKUP',
+      content_type_name: t.content_type_name || null,
+      due_date: t.due_date || null,
+      studio: null,
+      aspect_ratio: null,
+      output_duration_sec: null,
+      designer_or_motion_pic_name: designerName,
+      approved_at: t.approved_at || t.updated_at || t.created_at,
+      asset_name: t.final_asset_name || null,
+      asset_link: t.final_asset_link || null,
+      notes: t.notes || '',
+      operator_id: t.operator_id || null,
+      operator_name: operatorName,
+      operator_status: operatorStatus,
+      used_at: t.used_at || null,
+      used_by: t.used_by || null,
+      used_by_name: usedByName,
+      usage_notes: t.usage_notes || null,
+      attachments: t.attachments || [],
+      raw_task: t
+    });
+  }
+
+  // 2. Process Motion tasks (only approved, completed or handed over)
+  const approvedMotions = allMotion.filter(mt => 
+    mt.status_motion === 'APPROVED' || 
+    mt.status_motion === 'COMPLETED' || 
+    Boolean((mt as any).operator_id) || 
+    Boolean(mt.operator_status)
+  );
+
+  for (const mt of approvedMotions) {
+    const parentTask = mt.task_id ? allTasks.find(t => t.id === mt.task_id) : null;
+
+    const rawStatus = mt.operator_status;
+    let operatorStatus: OperatorTaskStatus = 'READY';
+    if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
+      operatorStatus = rawStatus;
+    } else if (mt.status_motion === 'COMPLETED' && mt.operator_id) {
+      operatorStatus = 'USED';
+    }
+
+    const operatorName = mt.operator_id ? (userMap.get(mt.operator_id) || 'Operator') : null;
+    const usedByName = mt.used_by ? (userMap.get(mt.used_by) || operatorName || null) : null;
+    const motionPicName = mt.motion_pic_id ? (userMap.get(mt.motion_pic_id) || null) : null;
+
+    const clientId = mt.client_id || parentTask?.client_id || null;
+    const clientName = (clientId ? clientMap.get(clientId) : null) || parentTask?.client_name || 'Unknown Brand';
+    const campaignName = (mt.campaign_type || parentTask?.campaign_name || 'BAU') as string;
+    const platform = (mt.platform || parentTask?.platform || 'OTHER') as string;
+    const taskCode = parentTask?.task_code || `MOT-${mt.id.slice(0, 8)}`;
+
+    items.push({
+      id: mt.id,
+      source_type: 'MOTION',
+      task_code: taskCode,
+      title: `${taskCode} - ${mt.motion_type || campaignName}`,
+      campaign_name: campaignName,
+      client_id: clientId,
+      client_name: clientName,
+      platform: platform,
+      pipeline_type: 'MOTION',
+      content_type_name: mt.motion_type || parentTask?.content_type_name || 'Motion Video',
+      due_date: mt.due_date || parentTask?.due_date || null,
+      studio: mt.studio || 'Jakarta',
+      aspect_ratio: (mt as any).aspect_ratio || null,
+      output_duration_sec: (mt as any).output_duration_sec || null,
+      designer_or_motion_pic_name: motionPicName,
+      approved_at: mt.approved_at || mt.updated_at || mt.created_at,
+      asset_name: 'Render Video Output',
+      asset_link: mt.final_video_link || mt.link_motion || null,
+      notes: mt.notes || '',
+      operator_id: mt.operator_id || null,
+      operator_name: operatorName,
+      operator_status: operatorStatus,
+      used_at: mt.used_at || null,
+      used_by: mt.used_by || null,
+      used_by_name: usedByName,
+      usage_notes: mt.usage_notes || null,
+      attachments: mt.attachments || parentTask?.attachments || [],
+      raw_motion: mt,
+      raw_task: parentTask || undefined
+    });
+  }
+
+  return items;
 }
 
 export function markNotificationsRead(userId: string): void {
@@ -2877,6 +3298,86 @@ export function autoArchiveCompletedTasks(referenceDate?: Date): {
   };
 }
 
+export function archiveTask(
+  taskId: string,
+  userId: string
+): { success: boolean; message: string; task?: CreativeTask } {
+  const tasks = getTasks();
+  const idx = tasks.findIndex(t => t.id === taskId);
+  if (idx === -1) {
+    return { success: false, message: 'Task tidak ditemukan.' };
+  }
+
+  const task = tasks[idx];
+  const compDate = getTaskCompletionDate(task) || task.approved_at || task.updated_at || task.created_at;
+  const period = computeArchivePeriod(compDate);
+  const beforeState = { is_archived: task.is_archived, status_design: task.status_design };
+
+  task.is_archived = true;
+  task.archived_at = now();
+  task.archived_by = userId || 'system';
+  task.archive_period = period;
+  task.archive_reason = 'Manual archive from pipeline';
+  task.restored_at = null;
+  task.restored_by = null;
+  task.updated_at = now();
+
+  tasks[idx] = task;
+  setStore(STORE_KEYS.tasks, tasks);
+
+  addAuditLog('creative_tasks', task.task_code, 'AUTO_ARCHIVE', userId || 'system', beforeState, {
+    is_archived: true,
+    archive_period: period,
+    completion_date: compDate
+  });
+
+  return {
+    success: true,
+    message: `Task ${task.task_code} berhasil diarsipkan.`,
+    task
+  };
+}
+
+export function archiveMotionTask(
+  motionTaskId: string,
+  userId: string
+): { success: boolean; message: string; motionTask?: MotionTask } {
+  const motionTasks = getMotionTasks();
+  const idx = motionTasks.findIndex(mt => mt.id === motionTaskId);
+  if (idx === -1) {
+    return { success: false, message: 'Motion task tidak ditemukan.' };
+  }
+
+  const mt = motionTasks[idx];
+  const compDate = getTaskCompletionDate(mt) || mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+  const period = computeArchivePeriod(compDate);
+  const beforeState = { is_archived: mt.is_archived, status_motion: mt.status_motion };
+
+  mt.is_archived = true;
+  mt.archived_at = now();
+  mt.archived_by = userId || 'system';
+  mt.archive_period = period;
+  mt.archive_reason = 'Manual archive from motion pipeline';
+  mt.restored_at = null;
+  mt.restored_by = null;
+  mt.updated_at = now();
+
+  motionTasks[idx] = mt;
+  setStore(STORE_KEYS.motionTasks, motionTasks);
+
+  addAuditLog('motion_tasks', mt.id, 'AUTO_ARCHIVE', userId || 'system', beforeState, {
+    is_archived: true,
+    archive_period: period,
+    completion_date: compDate
+  });
+
+  return {
+    success: true,
+    message: 'Motion task berhasil diarsipkan.',
+    motionTask: mt
+  };
+}
+
 export function restoreTask(
   taskId: string,
   userId: string,
@@ -2920,7 +3421,10 @@ export function restoreTask(
   task.restored_by = userId;
   task.updated_at = now();
 
-  tasks[idx] = task;
+  const updatedIdx = tasks.findIndex(t => t.id === taskId);
+  if (updatedIdx !== -1) {
+    tasks[updatedIdx] = task;
+  }
   setStore(STORE_KEYS.tasks, tasks);
 
   addAuditLog('creative_tasks', task.task_code, 'RESTORE', userId, beforeState, {

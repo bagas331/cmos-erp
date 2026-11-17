@@ -1,13 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { Moon, Sun, Laptop } from "lucide-react";
+import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 
 const emptySubscribe = () => () => {};
 
 export function ThemeToggle() {
-  const { theme, setTheme } = useTheme();
+  const { resolvedTheme, setTheme } = useTheme();
   const mounted = React.useSyncExternalStore(
     emptySubscribe,
     () => true,
@@ -16,24 +16,42 @@ export function ThemeToggle() {
 
   if (!mounted) {
     return (
-      <div className="w-8 h-8 rounded-lg flex items-center justify-center opacity-50 border border-[var(--border-primary)]">
-        <div className="w-4 h-4" />
+      <div className="segmented-control" aria-label="Pilihan tema">
+        <span className="segmented-btn active">
+          <Sun className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">Terang</span>
+        </span>
+        <span className="segmented-btn">
+          <Moon className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">Gelap</span>
+        </span>
       </div>
     );
   }
 
-  const nextTheme = theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light';
-  
-  const Icon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Laptop;
+  const isDark = resolvedTheme === "dark";
 
   return (
-    <button
-      onClick={() => setTheme(nextTheme)}
-      className="w-8 h-8 rounded-lg flex items-center justify-center transition-all hover:bg-[var(--bg-hover)] border border-[var(--border-primary)] text-[var(--text-secondary)]"
-      title={`Current theme: ${theme}. Click to switch.`}
-    >
-      <Icon className="w-4 h-4" />
-      <span className="sr-only">Toggle theme</span>
-    </button>
+    <div className="segmented-control" role="group" aria-label="Pilihan tema">
+      <button
+        type="button"
+        onClick={() => setTheme("light")}
+        className={`segmented-btn ${!isDark ? "active" : ""}`}
+        title="Mode Terang"
+      >
+        <Sun className="w-3.5 h-3.5" />
+        <span className="hidden md:inline">Terang</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setTheme("dark")}
+        className={`segmented-btn ${isDark ? "active" : ""}`}
+        title="Mode Gelap"
+      >
+        <Moon className="w-3.5 h-3.5" />
+        <span className="hidden md:inline">Gelap</span>
+      </button>
+    </div>
   );
 }
+

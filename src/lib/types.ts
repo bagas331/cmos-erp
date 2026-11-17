@@ -23,6 +23,8 @@ export type MotionDifficulty = 'LVL_1_SIMPLE' | 'LVL_2_MEDIUM' | 'LVL_3_ADVANCED
 
 export type OperationalExcellence = 'EXCELLENCE' | 'GOOD' | 'BAD';
 
+export type OperatorTaskStatus = 'READY' | 'IN_USE' | 'USED';
+
 export type DesignStatus =
   | 'DRAFT'
   | 'STRAT_PENDING'
@@ -182,7 +184,12 @@ export interface CreativeTask {
   final_asset_name: string | null;
   final_asset_link: string | null;
   operator_id: string | null;
+  operator_status?: OperatorTaskStatus | null;
+  used_at?: string | null;
+  used_by?: string | null;
+  usage_notes?: string | null;
   approved_at?: string | null;
+  submitted_at?: string | null;
   priority?: 'HIGH' | 'MEDIUM' | 'LOW' | string | null;
   pipeline_type?: PipelineType;
   is_mockup?: boolean;
@@ -216,6 +223,10 @@ export interface MotionTask {
   period_end?: string;
   studio?: 'Jakarta' | 'Bandung';
   operator_id?: string | null;
+  operator_status?: OperatorTaskStatus | null;
+  used_at?: string | null;
+  used_by?: string | null;
+  usage_notes?: string | null;
 
   motion_pic_id: string | null;
   assigned_at?: string | null;
@@ -225,6 +236,7 @@ export interface MotionTask {
   apply_date: string | null;
   due_date?: string | null;
   link_motion: string | null;
+  final_video_link?: string | null;
   approved_at?: string | null;
   notes: string;
   attachments?: TaskAttachment[];
@@ -350,6 +362,38 @@ export interface TaskWithRelations extends CreativeTask {
   active_pipeline?: PipelineType;
 }
 
+export interface OperatorTaskItem {
+  id: string;
+  source_type: 'GRAPHIC_DESIGN' | 'MOTION';
+  task_code: string;
+  title: string;
+  campaign_name: string;
+  client_id: number | null;
+  client_name: string;
+  platform: string;
+  pipeline_type: PipelineType | 'MOTION';
+  content_type_name?: string | null;
+  due_date?: string | null;
+  studio?: 'Jakarta' | 'Bandung' | null;
+  aspect_ratio?: string | null;
+  output_duration_sec?: number | null;
+  designer_or_motion_pic_name?: string | null;
+  approved_at: string | null;
+  asset_name: string | null;
+  asset_link: string | null;
+  notes: string;
+  operator_id: string | null;
+  operator_name: string | null;
+  operator_status: OperatorTaskStatus;
+  used_at?: string | null;
+  used_by?: string | null;
+  used_by_name?: string | null;
+  usage_notes?: string | null;
+  attachments?: TaskAttachment[];
+  raw_task?: CreativeTask | TaskWithRelations;
+  raw_motion?: MotionTask;
+}
+
 export interface DesignerWorkload {
   designer_id: string;
   designer_name: string;
@@ -420,6 +464,7 @@ export interface CreateTaskInput {
   strat_pic_id?: string;
   strat_pic_ids?: string[];
   design_pic_id?: string | null;
+  design_difficulty?: DesignDifficulty;
   pipeline_type?: PipelineType;
   is_mockup?: boolean;
   notes: string;
@@ -633,6 +678,8 @@ export interface CreateWeeklyIssueInput {
 
 export type ProductivityTeamType = 'ALL' | 'GD' | 'MOTION';
 
+export type TaskSpeedStatus = 'FAST' | 'ON_TARGET' | 'SLOW';
+
 export interface ProductivityTaskRecord {
   id: string;
   task_code: string;
@@ -646,12 +693,29 @@ export interface ProductivityTaskRecord {
   campaign_name: string;
   difficulty_label: string;
   difficulty_points: number;
+  target_hours: number; // Ideal working hours benchmark (Low: 0.5h, Med: 1.0h, High: 2.0h)
+  target_label: string; // "30 menit", "1 jam", "2 jam"
   status: string;
   assigned_at: string;
+  submitted_at: string | null;
   approved_at: string | null;
   submission_date?: string | null;
-  turnaround_hours: number; // Duration from assigned to approved (or now if ongoing)
+  // Dedicated Monitoring: Proses Pembuatan Desain dari Assignment sampai Submit
+  design_duration_hours: number; // Durasi jam kerja efektif dari assigned_at sampai submit (atau now)
+  design_duration_minutes: number;
+  design_duration_formatted: string; // e.g. "25m", "1j 15m"
+  design_speed_status: TaskSpeedStatus; // 'FAST' | 'ON_TARGET' | 'SLOW'
+  design_over_minutes: number;
+  is_submitted: boolean;
+  // End-to-end turnaround & capacity tracking
+  turnaround_hours: number; // Raw calendar duration from assigned to approved (or now if ongoing)
+  effective_working_hours: number; // Working hours based on 8h/day schedule
+  active_production_hours: number; // Pure designer production + revision working hours
+  review_wait_hours: number; // Waiting time in review before approval
+  over_target_hours: number; // Hours spent exceeding target_hours benchmark
+  speed_status: TaskSpeedStatus;
   working_days: number;
+  effective_working_days: number; // effective_working_hours / 8
   is_completed: boolean;
   revision_count: number;
   revision_hours: number;
@@ -668,13 +732,27 @@ export interface DesignerProductivityMetrics {
   total_completed_tasks: number;
   total_in_progress_tasks: number;
   total_points: number; // Total points earned in period
-  total_turnaround_hours: number; // Total turnaround time spent
-  avg_turnaround_hours: number; // Average hours per task
+  target_points: number; // Target points for the period (e.g. 35 pts/week for GD, 30 pts/week for Motion)
+  points_achievement_rate: number; // (total_points / target_points) * 100%
+  capacity_hours: number; // 40h per week (8h/day * 5 days) or 160h per month
+  total_turnaround_hours: number; // Total calendar turnaround time
+  avg_turnaround_hours: number; // Average calendar hours per task
+  total_effective_hours: number; // Total effective working hours (basis 8h/day)
+  avg_effective_hours: number; // Average effective working hours per completed task
+  // Monitoring Assignment s/d Submit
+  avg_design_duration_minutes: number;
+  avg_design_duration_formatted: string;
+  on_time_submission_rate: number; // % task disubmit sesuai target (Low 30m, Med 1j, High 2j)
+  active_design_hours: number; // Pure design/animation hours excluding revision & review wait
+  review_wait_hours: number; // Total hours waiting for approval
+  idle_hours: number; // Unallocated / unused hours out of capacity_hours (e.g. 40h - total_effective_hours)
+  wasted_hours: number; // Hours lost to revisions + over-target duration
   total_revision_count: number;
   total_revision_hours: number;
-  points_per_working_hour: number; // Total points / Total turnaround hours
-  hours_per_point: number; // Total hours / Total points
-  time_utilization_rate: number; // (total_turnaround_hours / 40) * 100%
+  first_time_approval_rate: number; // % of completed tasks with 0 revisions
+  points_per_working_hour: number; // Total points / Total effective working hours
+  hours_per_point: number; // Total effective hours / Total points
+  time_utilization_rate: number; // (total_effective_hours / capacity_hours) * 100%
   efficiency_rating: 'OPTIMAL' | 'BALANCED' | 'AVAILABLE' | 'OVERLOAD';
   rank: number;
   tasks: ProductivityTaskRecord[];
@@ -684,10 +762,23 @@ export interface ProductivitySummaryKPIs {
   period_label: string;
   team_type: ProductivityTeamType;
   total_team_points: number;
+  target_team_points: number;
   total_completed_tasks: number;
   total_active_tasks: number;
-  avg_turnaround_hours: number;
+  // Assignment to Submit metrics
+  avg_design_duration_minutes: number;
+  avg_design_duration_formatted: string;
+  overall_on_time_submission_rate: number;
+  avg_turnaround_hours: number; // Calendar turnaround average
+  avg_effective_hours: number; // 8h/day effective turnaround average
+  avg_active_production_hours: number; // Pure production time average
+  avg_review_wait_hours: number; // Review waiting time average
   avg_revision_hours: number;
+  total_capacity_hours: number; // Total 40h * active_designers
+  total_effective_hours: number; // Total effective hours logged by team
+  total_idle_hours: number; // Total unallocated hours across team
+  total_wasted_hours: number; // Total hours spent on revisions & slow tasks
+  first_time_right_rate: number; // % of completed tasks approved without revision
   overall_points_per_hour: number;
   avg_time_utilization_rate: number;
   active_designers_count: number;

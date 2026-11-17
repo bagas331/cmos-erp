@@ -706,23 +706,23 @@ export function getPriorityDetails(
       return {
         level: 'HIGH',
         label: 'HIGH',
-        badgeClass: 'bg-rose-500/10 text-rose-500 border-rose-500/20',
-        dotClass: 'bg-rose-500',
+        badgeClass: 'prio-high',
+        dotClass: 'bg-[var(--prio-high-text)]',
       };
     case 'LOW':
       return {
         level: 'LOW',
         label: 'LOW',
-        badgeClass: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
-        dotClass: 'bg-slate-400',
+        badgeClass: 'prio-low',
+        dotClass: 'bg-[var(--prio-low-text)]',
       };
     case 'MEDIUM':
     default:
       return {
         level: 'MEDIUM',
         label: 'MEDIUM',
-        badgeClass: 'bg-amber-500/10 text-amber-500 border-amber-500/20',
-        dotClass: 'bg-amber-500',
+        badgeClass: 'prio-med',
+        dotClass: 'bg-[var(--prio-med-text)]',
       };
   }
 }

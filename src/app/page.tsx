@@ -11,6 +11,7 @@ export default function Home() {
     if (!isLoading) {
       router.replace(isAuthenticated ? '/dashboard' : '/login');
     }
+    
   }, [isAuthenticated, isLoading, router]);
 
   return (

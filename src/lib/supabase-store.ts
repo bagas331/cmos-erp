@@ -12,7 +12,7 @@ import {
   DesignStatus, MotionStatus, AuditAction, DesignerWorkload, DashboardStats,
   ClientType, RoleName, DesignDifficulty, MotionDifficulty, Platform,
   StratStatus, SubmitStrategicInput, NotificationType, PipelineType, TaskAttachment,
-  WeeklyIssue, CreateWeeklyIssueInput
+  WeeklyIssue, CreateWeeklyIssueInput, OperatorTaskStatus, OperatorTaskItem
 } from './types';
 
 import { DIFFICULTY_WEIGHTS, DESIGN_STATUS_LABELS, MOTION_STATUS_LABELS, CAMPAIGN_NAMES, isValidCampaignName, normalizeCampaignName } from './constants';
@@ -21,6 +21,7 @@ import { generateUUID, generateTaskCode, getCurrentYear, safeJsonParse, sanitize
 import { checkRateLimit } from './rate-limiter';
 import { canUserAccessTaskChat, canUserEditComment, canUserDeleteComment } from './chat-auth';
 import { determineTaskPipeline, isMockupTask, canForwardToMotion } from './pipeline-router';
+import { computeArchivePeriod } from './archive-engine';
 import {
   enqueueGoogleSheetsSync,
   buildTaskSyncPayload,
@@ -181,6 +182,7 @@ export async function getTasks(): Promise<CreativeTask[]> {
       try {
         const { data, error } = await supabase.from('tasks').select('*');
         if (!error && Array.isArray(data)) {
+          const localOpMap = getLocalOperatorMetaMap();
           return data.map((t: any) => {
             let taskAttachments: TaskAttachment[] = [];
             let displayNotes = t.notes || '';
@@ -193,12 +195,19 @@ export async function getTasks(): Promise<CreativeTask[]> {
                 displayNotes = displayNotes.replace(/\[ATTACHMENTS:\[[\s\S]*?\]\]\n?/g, '').trim();
               }
             }
+            const { meta: notesOpMeta, cleanNotes } = extractOperatorMetaFromNotes(displayNotes);
+            const localOpMeta = localOpMap[`GRAPHIC_DESIGN:${t.id}`] || {};
             if (taskAttachments.length === 0) {
               taskAttachments = localStore.getTaskAttachments(t.id);
             }
             return {
               ...t,
-              notes: displayNotes,
+              operator_status: t.operator_status || localOpMeta.operator_status || notesOpMeta.operator_status,
+              operator_id: t.operator_id || localOpMeta.operator_id || notesOpMeta.operator_id || null,
+              used_at: t.used_at !== undefined ? t.used_at : (localOpMeta.used_at !== undefined ? localOpMeta.used_at : (notesOpMeta.used_at ?? null)),
+              used_by: t.used_by !== undefined ? t.used_by : (localOpMeta.used_by !== undefined ? localOpMeta.used_by : (notesOpMeta.used_by ?? null)),
+              usage_notes: t.usage_notes !== undefined ? t.usage_notes : (localOpMeta.usage_notes !== undefined ? localOpMeta.usage_notes : (notesOpMeta.usage_notes ?? null)),
+              notes: cleanNotes,
               attachments: taskAttachments
             } as CreativeTask;
           });
@@ -217,6 +226,7 @@ export async function getMotionTasks(): Promise<MotionTask[]> {
       try {
         const { data, error } = await supabase.from('motion_tasks').select('*');
         if (!error && Array.isArray(data)) {
+          const localOpMap = getLocalOperatorMetaMap();
           return (data || []).map((m: any) => {
             const rawLink = m.final_video_link || m.link_motion || null;
             const isApprovedOrCompleted = m.status_motion === 'APPROVED' || m.status_motion === 'COMPLETED';
@@ -233,6 +243,8 @@ export async function getMotionTasks(): Promise<MotionTask[]> {
                 displayNotes = displayNotes.replace(/\[ATTACHMENTS:\[[\s\S]*?\]\]\n?/g, '').trim();
               }
             }
+            const { meta: notesOpMeta, cleanNotes } = extractOperatorMetaFromNotes(displayNotes);
+            const localOpMeta = localOpMap[`MOTION:${m.id}`] || {};
             if (motionAttachments.length === 0) {
               motionAttachments = localStore.getTaskAttachments(m.id);
             }
@@ -244,10 +256,15 @@ export async function getMotionTasks(): Promise<MotionTask[]> {
               ...m,
               approved_at: resolvedApprovedAt,
               assigned_at: m.assigned_at || (m.motion_pic_id ? m.created_at : null),
+              operator_status: m.operator_status || localOpMeta.operator_status || notesOpMeta.operator_status,
+              operator_id: m.operator_id || localOpMeta.operator_id || notesOpMeta.operator_id || null,
+              used_at: m.used_at !== undefined ? m.used_at : (localOpMeta.used_at !== undefined ? localOpMeta.used_at : (notesOpMeta.used_at ?? null)),
+              used_by: m.used_by !== undefined ? m.used_by : (localOpMeta.used_by !== undefined ? localOpMeta.used_by : (notesOpMeta.used_by ?? null)),
+              usage_notes: m.usage_notes !== undefined ? m.usage_notes : (localOpMeta.usage_notes !== undefined ? localOpMeta.usage_notes : (notesOpMeta.usage_notes ?? null)),
               link_motion: rawLink ? sanitizeUrl(rawLink) : null,
               final_video_link: m.final_video_link ? sanitizeUrl(m.final_video_link) : null,
               motion_difficulty: m.motion_difficulty || 'LVL_1_SIMPLE',
-              notes: displayNotes,
+              notes: cleanNotes,
               attachments: motionAttachments,
               apply_date: m.due_date ? m.due_date.substring(0, 10) : null
             };
@@ -368,6 +385,56 @@ export function packAttachmentsIntoNotes(notes: string | null | undefined, attac
     return `[ATTACHMENTS:${JSON.stringify(attachments)}]\n${cleanNotes}`.trim();
   }
   return cleanNotes;
+}
+
+export interface PackedOperatorMeta {
+  operator_status?: OperatorTaskStatus;
+  operator_id?: string | null;
+  used_at?: string | null;
+  used_by?: string | null;
+  usage_notes?: string | null;
+}
+
+const OPERATOR_META_STORAGE_KEY = 'cmos_operator_meta_v1';
+
+export function getLocalOperatorMetaMap(): Record<string, PackedOperatorMeta> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(OPERATOR_META_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalOperatorMeta(sourceType: 'GRAPHIC_DESIGN' | 'MOTION', id: string, meta: PackedOperatorMeta): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = getLocalOperatorMetaMap();
+    map[`${sourceType}:${id}`] = { ...(map[`${sourceType}:${id}`] || {}), ...meta };
+    window.localStorage.setItem(OPERATOR_META_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function extractOperatorMetaFromNotes(notes: string | null | undefined): {
+  meta: PackedOperatorMeta;
+  cleanNotes: string;
+} {
+  if (!notes || !notes.includes('<!--CMOMS_OP_META:')) {
+    return { meta: {}, cleanNotes: notes || '' };
+  }
+  const match = notes.match(/<!--CMOMS_OP_META:([\s\S]*?)-->/);
+  const cleanNotes = notes.replace(/<!--CMOMS_OP_META:[\s\S]*?-->\n?/g, '').trim();
+  if (match) {
+    return { meta: safeJsonParse<PackedOperatorMeta>(match[1], {}), cleanNotes };
+  }
+  return { meta: {}, cleanNotes };
+}
+
+export function packOperatorMetaIntoNotes(notes: string | null | undefined, meta: PackedOperatorMeta): string {
+  const cleanNotes = (notes || '').replace(/<!--CMOMS_OP_META:[\s\S]*?-->\n?/g, '').trim();
+  const tag = `<!--CMOMS_OP_META:${JSON.stringify(meta)}-->`;
+  return cleanNotes ? `${cleanNotes}\n${tag}` : tag;
 }
 
 /**
@@ -1026,6 +1093,7 @@ export async function createTask(input: CreateTaskInput, createdBy: string): Pro
     status_strat: requiresStrategic ? 'PENDING' : 'NOT_REQUIRED',
     status_design: requiresStrategic ? 'STRAT_PENDING' : 'DESIGN_UNASSIGNED',
     design_pic_id: input.design_pic_id || null,
+    design_difficulty: input.design_difficulty || 'LOW',
     pipeline_type: pipelineType,
     is_mockup: isMockup,
     notes: finalNotes,
@@ -1430,7 +1498,11 @@ export async function addComment(
 
   const users = await getUsers();
   const user = users.find(u => u.id === userId);
-  const task = await getTaskById(taskId);
+  let task: any = await getTaskById(taskId);
+  if (!task) {
+    const motions = await getMotionTasks();
+    task = motions.find(m => m.id === taskId) || null;
+  }
 
   const finalName = userOverride?.full_name || user?.full_name || 'User';
   const finalAvatar = userOverride?.avatar_initials || user?.avatar_initials || finalName.substring(0, 2).toUpperCase();
@@ -1485,11 +1557,13 @@ export async function addComment(
       // First attempt: insert with all columns
       const { data, error } = await supabase.from('task_comments').insert([newComment]).select().single();
       if (!error && data) {
-        localStore.addComment(taskId, userId, cleanContent, validatedAttachment);
+        try {
+          localStore.addComment(taskId, userId, cleanContent, validatedAttachment, commentId, true);
+        } catch {}
         await dispatchChatNotifications(task, userId, finalName, cleanContent, validatedAttachment);
         await logChatAudit('POST_CHAT_MESSAGE', taskId, userId, finalName, commentId, cleanContent);
         return unpackCommentData(data);
-      } else if (error && (error.code === 'PGRST204' || error.message.includes('column'))) {
+      } else if (error) {
         // Fallback: column missing in Supabase, embed meta into content
         const packedContent = cleanContent + ' <!--CMOMS_CHAT_META:' + JSON.stringify(meta) + '-->';
         const { data: fallbackData, error: fbErr } = await supabase.from('task_comments').insert([{
@@ -1503,7 +1577,9 @@ export async function addComment(
         }]).select().single();
 
         if (!fbErr && fallbackData) {
-          localStore.addComment(taskId, userId, cleanContent, validatedAttachment);
+          try {
+            localStore.addComment(taskId, userId, cleanContent, validatedAttachment, commentId, true);
+          } catch {}
           await dispatchChatNotifications(task, userId, finalName, cleanContent, validatedAttachment);
           await logChatAudit('POST_CHAT_MESSAGE', taskId, userId, finalName, commentId, cleanContent);
           return unpackCommentData(fallbackData);
@@ -1514,7 +1590,7 @@ export async function addComment(
     }
   }
 
-  const res = localStore.addComment(taskId, userId, cleanContent, validatedAttachment);
+  const res = localStore.addComment(taskId, userId, cleanContent, validatedAttachment, commentId, true);
   await dispatchChatNotifications(task, userId, finalName, cleanContent, validatedAttachment);
   await logChatAudit('POST_CHAT_MESSAGE', taskId, userId, finalName, commentId, cleanContent);
   return res;
@@ -1523,7 +1599,19 @@ export async function addComment(
 export async function editComment(
   commentId: string, 
   userId: string, 
-  newContent: string
+  newContent: string,
+  fallbackMeta?: {
+    task_id?: string;
+    user_id?: string;
+    user_name?: string;
+    user_avatar?: string;
+    user_role?: RoleName;
+    created_at?: string;
+    attachment_url?: string | null;
+    attachment_type?: 'image' | 'video' | 'file' | null;
+    attachment_name?: string | null;
+    read_by?: string[];
+  }
 ): Promise<TaskComment> {
   const valMsg = sanitizeChatMessage(newContent);
   if (!valMsg.valid) {
@@ -1536,7 +1624,7 @@ export async function editComment(
 
   if (supabase) {
     try {
-      const { data: existing } = await supabase.from('task_comments').select('*').eq('id', commentId).single();
+      const { data: existing } = await supabase.from('task_comments').select('*').eq('id', commentId).maybeSingle();
       if (existing) {
         const unpacked = unpackCommentData(existing);
         if (unpacked.user_id !== userId) {
@@ -1546,50 +1634,75 @@ export async function editComment(
           throw new Error('Pesan yang telah dihapus tidak dapat diedit');
         }
 
+        const syncMeta = {
+          task_id: unpacked.task_id,
+          user_id: unpacked.user_id,
+          user_name: unpacked.user_name,
+          user_avatar: unpacked.user_avatar,
+          user_role: unpacked.user_role,
+          created_at: unpacked.created_at,
+          attachment_url: unpacked.attachment_url,
+          attachment_type: unpacked.attachment_type,
+          attachment_name: unpacked.attachment_name,
+          read_by: unpacked.read_by
+        };
+
         // Try direct update
         const { data: updated, error } = await supabase.from('task_comments')
           .update({ content: cleanContent, is_edited: true, edited_at: nowIso })
           .eq('id', commentId)
           .select()
-          .single();
+          .maybeSingle();
 
         if (!error && updated) {
-          localStore.editComment(commentId, userId, cleanContent);
+          try {
+            localStore.editComment(commentId, userId, cleanContent, syncMeta);
+          } catch {}
           await logChatAudit('EDIT_CHAT_MESSAGE', unpacked.task_id, userId, unpacked.user_name, commentId, cleanContent);
           return unpackCommentData(updated);
-        } else if (error && (error.code === 'PGRST204' || error.message.includes('column'))) {
-          // Fallback packed
-          const meta = {
-            attachment_url: unpacked.attachment_url,
-            attachment_type: unpacked.attachment_type,
-            attachment_name: unpacked.attachment_name,
-            user_role: unpacked.user_role,
-            is_edited: true,
-            edited_at: nowIso,
-            is_deleted: false,
-            read_by: unpacked.read_by
-          };
-          const packedContent = cleanContent + ' <!--CMOMS_CHAT_META:' + JSON.stringify(meta) + '-->';
-          const { data: fbUpdated } = await supabase.from('task_comments')
-            .update({ content: packedContent })
-            .eq('id', commentId)
-            .select()
-            .single();
+        }
 
-          if (fbUpdated) {
-            localStore.editComment(commentId, userId, cleanContent);
-            await logChatAudit('EDIT_CHAT_MESSAGE', unpacked.task_id, userId, unpacked.user_name, commentId, cleanContent);
-            return unpackCommentData(fbUpdated);
-          }
+        // Fallback packed update (when extended columns like is_edited/edited_at do not exist in Supabase)
+        const meta = {
+          attachment_url: unpacked.attachment_url,
+          attachment_type: unpacked.attachment_type,
+          attachment_name: unpacked.attachment_name,
+          user_role: unpacked.user_role,
+          is_edited: true,
+          edited_at: nowIso,
+          is_deleted: false,
+          read_by: unpacked.read_by
+        };
+        const packedContent = cleanContent + ' <!--CMOMS_CHAT_META:' + JSON.stringify(meta) + '-->';
+        const { data: fbUpdated, error: fbErr } = await supabase.from('task_comments')
+          .update({ content: packedContent })
+          .eq('id', commentId)
+          .select()
+          .maybeSingle();
+
+        if (!fbErr) {
+          try {
+            localStore.editComment(commentId, userId, cleanContent, syncMeta);
+          } catch {}
+          await logChatAudit('EDIT_CHAT_MESSAGE', unpacked.task_id, userId, unpacked.user_name, commentId, cleanContent);
+          return fbUpdated
+            ? unpackCommentData(fbUpdated)
+            : {
+                ...unpacked,
+                content: cleanContent,
+                message: cleanContent,
+                is_edited: true,
+                edited_at: nowIso
+              };
         }
       }
     } catch (err: any) {
-      if (err?.message?.includes('Hanya penulis')) throw err;
+      if (err?.message?.includes('Hanya penulis') || err?.message?.includes('dihapus')) throw err;
       console.warn('Supabase editComment error:', err);
     }
   }
 
-  const localRes = localStore.editComment(commentId, userId, cleanContent);
+  const localRes = localStore.editComment(commentId, userId, cleanContent, fallbackMeta);
   await logChatAudit('EDIT_CHAT_MESSAGE', localRes.task_id, userId, localRes.user_name, commentId, cleanContent);
   return localRes;
 }
@@ -1906,6 +2019,8 @@ export async function updateStratStatus(
     if (currentTask.status_strat === 'APPROVED') return { success: true, task: currentTask };
   }
 
+  const wasApproved = currentTask.status_strat === 'APPROVED';
+
   const updates: any = {
     status_strat: newStatus,
     requires_strategic_concept: true,
@@ -1915,6 +2030,10 @@ export async function updateStratStatus(
   if (newStatus === 'APPROVED') {
     updates.status_design = 'DESIGN_APPROVED';
     updates.approved_at = currentTask.approved_at || new Date().toISOString();
+  } else if (wasApproved) {
+    updates.status_design = 'STRAT_PENDING';
+    updates.approved_at = null;
+    updates.spawned_design_task_id = null;
   }
 
   let updateErr: any = null;
@@ -1993,6 +2112,15 @@ export async function updateStratStatus(
           await supabase.from('tasks').update({ spawned_design_task_id: spawned.id }).eq('id', taskId);
         } catch (spErr) {
           console.warn('Could not persist spawned design task to Supabase:', spErr);
+        }
+      }
+    } else if (wasApproved && newStatus !== 'APPROVED') {
+      const spawnedId = currentTask.spawned_design_task_id;
+      if (spawnedId) {
+        try {
+          await deleteTask(spawnedId, userId);
+        } catch (delErr) {
+          console.warn('Could not delete spawned design task during rollback:', delErr);
         }
       }
     }
@@ -2458,6 +2586,7 @@ export async function updateTaskStatus(taskId: string, newStatus: DesignStatus, 
   const oldStatus = currentTask?.status_design;
 
   if (newStatus === 'DESIGN_SUBMITTED') {
+    updates.submitted_at = currentTask?.submitted_at || new Date().toISOString();
     if (currentTask && !currentTask.submission_date) {
       const holidays = await getHolidays();
       const submissionDate = new Date().toISOString().split('T')[0];
@@ -2476,7 +2605,7 @@ export async function updateTaskStatus(taskId: string, newStatus: DesignStatus, 
     updateErr = err;
   }
   if (updateErr && (updateErr.code === 'PGRST204' || updateErr.message?.includes('column'))) {
-    const { is_mockup, pipeline_type, ...safeUpdates } = updates;
+    const { is_mockup, pipeline_type, submitted_at, ...safeUpdates } = updates;
     const { error: fbErr } = await supabase.from('tasks').update(safeUpdates).eq('id', taskId);
     if (fbErr) throw fbErr;
   } else if (updateErr) {
@@ -2517,7 +2646,8 @@ export async function submitTask(taskId: string, input: SubmitTaskInput, perform
   }
   const holidays = await getHolidays();
   const { data: currentTask } = await supabase.from('tasks').select('*').eq('id', taskId).single();
-  const submissionDate = new Date().toISOString().split('T')[0];
+  const nowIso = new Date().toISOString();
+  const submissionDate = nowIso.split('T')[0];
   let slaWorkingDays = null;
   let operationalExcellence = null;
   if (currentTask?.req_date) {
@@ -2525,19 +2655,32 @@ export async function submitTask(taskId: string, input: SubmitTaskInput, perform
     operationalExcellence = slaWorkingDays !== null ? evaluateOperationalExcellence(slaWorkingDays) : null;
   }
 
-  const updates = {
+  const updates: any = {
     output_qty: input.output_qty,
     final_asset_name: input.final_asset_name,
     final_asset_link: input.final_asset_link,
     submission_date: submissionDate,
+    submitted_at: currentTask?.submitted_at || nowIso,
     sla_working_days: slaWorkingDays,
     operational_excellence: operationalExcellence,
     status_design: 'DESIGN_SUBMITTED',
-    updated_at: new Date().toISOString()
+    updated_at: nowIso
   };
 
-  const { error } = await supabase.from('tasks').update(updates).eq('id', taskId);
-  if (error) throw error;
+  let submitErr;
+  try {
+    const { error } = await supabase.from('tasks').update(updates).eq('id', taskId);
+    submitErr = error;
+  } catch (err: any) {
+    submitErr = err;
+  }
+  if (submitErr && (submitErr.code === 'PGRST204' || submitErr.message?.includes('column'))) {
+    const { submitted_at, ...safeUpdates } = updates;
+    const { error: fbErr } = await supabase.from('tasks').update(safeUpdates).eq('id', taskId);
+    if (fbErr) throw fbErr;
+  } else if (submitErr) {
+    throw submitErr;
+  }
   invalidateStoreCache('tasks');
   await addAuditLog('creative_tasks', taskId, 'SUBMIT', performedBy, null, updates);
 
@@ -2630,6 +2773,16 @@ export async function requestRevision(taskId: string, input: RevisionInput, perf
   if (input.stage === 'STRATEGIC') {
     updates.status_strat = 'REVISION';
     updates.strat_revision_count = revCount;
+    updates.status_design = 'STRAT_PENDING';
+    updates.approved_at = null;
+    updates.spawned_design_task_id = null;
+    if (t?.spawned_design_task_id) {
+      try {
+        await deleteTask(t.spawned_design_task_id, performedBy);
+      } catch (delErr) {
+        console.warn('Could not delete spawned design task during strategic revision:', delErr);
+      }
+    }
   } else {
     updates.status_design = 'DESIGN_REVISION';
     updates.design_revision_count = revCount;
@@ -2978,6 +3131,9 @@ export async function editTask(taskId: string, input: Partial<CreateTaskInput>, 
     updates.requires_strategic_concept = input.requires_strategic_concept;
   }
 
+  if (input.design_difficulty !== undefined) {
+    updates.design_difficulty = input.design_difficulty;
+  }
   if (input.design_pic_id !== undefined) {
     updates.design_pic_id = input.design_pic_id || null;
   }
@@ -3971,25 +4127,137 @@ export async function editStandaloneMotionTask(motionTaskId: string, input: Crea
   localStore.editStandaloneMotionTask(motionTaskId, { ...input, campaign_type: validCampaign }, userId);
 }
 
-export async function assignOperatorToMotionTask(motionTaskId: string, operatorId: string, userId: string): Promise<void> {
-  const validOperatorId = operatorId && operatorId.trim() !== '' ? operatorId : null;
+export async function updateTaskDueDate(taskId: string, dueDate: string, userId?: string): Promise<CreativeTask | undefined> {
+  const localResult = localStore.updateTaskDueDate(taskId, dueDate, userId);
 
   if (supabase) {
+    try {
+      await supabase.from('tasks').update({
+        due_date: dueDate,
+        updated_at: new Date().toISOString()
+      }).eq('id', taskId);
+    } catch (err) {
+      console.warn('Supabase updateTaskDueDate error:', err);
+    }
+  }
+
+  invalidateStoreCache('tasks');
+  invalidateStoreCache('tasks_with_relations');
+  return localResult;
+}
+
+export async function assignOperatorToTask(taskId: string, operatorId: string, userId: string): Promise<void> {
+  const validOperatorId = operatorId && operatorId.trim() !== '' ? operatorId : null;
+  const opMeta: PackedOperatorMeta = {
+    operator_status: 'READY',
+    operator_id: validOperatorId,
+    used_at: null,
+    used_by: null,
+    usage_notes: null
+  };
+
+  saveLocalOperatorMeta('GRAPHIC_DESIGN', taskId, opMeta);
+  localStore.assignOperatorToTask(taskId, operatorId, userId);
+
+  if (supabase) {
+    const timestamp = new Date().toISOString();
+    const period = computeArchivePeriod(timestamp);
+    try {
+      const { data: currentTask } = await supabase.from('tasks').select('notes, approved_at').eq('id', taskId).maybeSingle();
+      const packedNotes = packOperatorMetaIntoNotes(currentTask?.notes, opMeta);
+      const approvedAtVal = currentTask?.approved_at || timestamp;
+
+      const { error } = await supabase.from('tasks').update({
+        status_design: 'TASK_CLOSED',
+        operator_id: validOperatorId,
+        operator_status: 'READY',
+        is_archived: true,
+        archived_at: timestamp,
+        archive_period: period,
+        archive_reason: 'Handover to Operator Pipeline',
+        approved_at: approvedAtVal,
+        notes: packedNotes,
+        updated_at: timestamp
+      }).eq('id', taskId);
+
+      if (error && (error.code === 'PGRST204' || error.message?.includes('column') || error.details?.includes('column'))) {
+        await supabase.from('tasks').update({
+          status_design: 'TASK_CLOSED',
+          operator_id: validOperatorId,
+          is_archived: true,
+          archived_at: timestamp,
+          notes: packedNotes,
+          updated_at: timestamp
+        }).eq('id', taskId);
+      }
+
+      if (userId) {
+        await addAuditLog('tasks', taskId, 'STATUS_TRANSITION', userId, null, { status: 'TASK_CLOSED', operator_id: validOperatorId, operator_status: 'READY', is_archived: true });
+      }
+    } catch (err) {
+      console.warn('Supabase assignOperatorToTask error:', err);
+    }
+  }
+
+  invalidateStoreCache('tasks');
+  invalidateStoreCache('tasks_with_relations');
+}
+
+export async function assignOperatorToMotionTask(motionTaskId: string, operatorId: string, userId: string): Promise<void> {
+  const validOperatorId = operatorId && operatorId.trim() !== '' ? operatorId : null;
+  const opMeta: PackedOperatorMeta = {
+    operator_status: 'READY',
+    operator_id: validOperatorId,
+    used_at: null,
+    used_by: null,
+    usage_notes: null
+  };
+
+  saveLocalOperatorMeta('MOTION', motionTaskId, opMeta);
+
+  if (supabase) {
+    const timestamp = new Date().toISOString();
+    const period = computeArchivePeriod(timestamp);
     const { data: motion } = await supabase.from('motion_tasks').select('*').eq('id', motionTaskId).single();
     if (motion) {
-      await supabase.from('motion_tasks').update({
+      const packedNotes = packOperatorMetaIntoNotes(motion.notes, opMeta);
+      const approvedAtVal = motion.approved_at || timestamp;
+      const { error: mErr } = await supabase.from('motion_tasks').update({
         status_motion: 'COMPLETED',
-        updated_at: new Date().toISOString()
+        operator_id: validOperatorId,
+        operator_status: 'READY',
+        is_archived: true,
+        archived_at: timestamp,
+        archive_period: period,
+        archive_reason: 'Handover to Operator Pipeline',
+        approved_at: approvedAtVal,
+        notes: packedNotes,
+        updated_at: timestamp
       }).eq('id', motionTaskId);
+
+      if (mErr && (mErr.code === 'PGRST204' || mErr.message?.includes('column') || mErr.details?.includes('column'))) {
+        await supabase.from('motion_tasks').update({
+          status_motion: 'COMPLETED',
+          is_archived: true,
+          archived_at: timestamp,
+          notes: packedNotes,
+          updated_at: timestamp
+        }).eq('id', motionTaskId);
+      }
 
       if (motion.task_id) {
         await supabase.from('tasks').update({
           operator_id: validOperatorId,
-          updated_at: new Date().toISOString()
+          status_design: 'TASK_CLOSED',
+          is_archived: true,
+          archived_at: timestamp,
+          archive_period: period,
+          archive_reason: 'Handover to Operator Pipeline',
+          updated_at: timestamp
         }).eq('id', motion.task_id);
       }
 
-      await addAuditLog('motion_tasks', motionTaskId, 'STATUS_TRANSITION', userId, { status: motion.status_motion }, { status: 'COMPLETED', operator_id: validOperatorId });
+      await addAuditLog('motion_tasks', motionTaskId, 'STATUS_TRANSITION', userId, { status: motion.status_motion }, { status: 'COMPLETED', operator_id: validOperatorId, is_archived: true });
     }
   }
 
@@ -3999,24 +4267,377 @@ export async function assignOperatorToMotionTask(motionTaskId: string, operatorI
   invalidateStoreCache('tasks');
 }
 
+export async function updateOperatorTaskStatus(
+  id: string,
+  sourceType: 'GRAPHIC_DESIGN' | 'MOTION',
+  operatorStatus: OperatorTaskStatus,
+  operatorId?: string,
+  notes?: string,
+  usedAt?: string,
+  userId?: string
+): Promise<void> {
+  const timestamp = new Date().toISOString();
+  const validOperatorId = operatorId && operatorId.trim() !== '' ? operatorId : null;
+  const resolvedUsedAt = operatorStatus === 'USED' ? (usedAt ? new Date(usedAt).toISOString() : timestamp) : null;
+  const resolvedUsedBy = operatorStatus === 'USED' ? (validOperatorId || userId || null) : null;
+  const resolvedUsageNotes = operatorStatus === 'USED' ? (notes || null) : null;
+
+  const opMeta: PackedOperatorMeta = {
+    operator_status: operatorStatus,
+    operator_id: validOperatorId,
+    used_at: resolvedUsedAt,
+    used_by: resolvedUsedBy,
+    usage_notes: resolvedUsageNotes
+  };
+
+  saveLocalOperatorMeta(sourceType, id, opMeta);
+
+  invalidateStoreCache('tasks');
+  invalidateStoreCache('motion_tasks');
+  invalidateStoreCache('tasks_with_relations');
+
+  try {
+    localStore.updateOperatorTaskStatus(id, sourceType, operatorStatus, operatorId, notes, usedAt, userId);
+  } catch (lsErr) {
+    console.warn('localStore updateOperatorTaskStatus error:', lsErr);
+  }
+
+  if (supabase) {
+    if (sourceType === 'GRAPHIC_DESIGN') {
+      let packedNotes: string | undefined;
+      try {
+        const { data: currentTask } = await supabase.from('tasks').select('notes').eq('id', id).maybeSingle();
+        packedNotes = packOperatorMetaIntoNotes(currentTask?.notes, opMeta);
+      } catch {}
+
+      const payload: Record<string, any> = {
+        operator_id: validOperatorId,
+        operator_status: operatorStatus,
+        updated_at: timestamp
+      };
+      if (packedNotes !== undefined) {
+        payload.notes = packedNotes;
+      }
+
+      if (operatorStatus === 'USED') {
+        payload.used_at = resolvedUsedAt;
+        payload.used_by = resolvedUsedBy;
+        payload.usage_notes = resolvedUsageNotes;
+        payload.status_design = 'TASK_CLOSED';
+      } else if (operatorStatus === 'READY') {
+        payload.status_design = 'DESIGN_APPROVED';
+        payload.used_at = null;
+        payload.usage_notes = null;
+      }
+
+      let updateErr: any = null;
+      try {
+        const { error } = await supabase.from('tasks').update(payload).eq('id', id);
+        updateErr = error;
+      } catch (err) {
+        updateErr = err;
+      }
+
+      if (updateErr && (
+        updateErr.code === 'PGRST204' ||
+        updateErr.message?.includes('operator_status') ||
+        updateErr.message?.includes('column') ||
+        updateErr.details?.includes('column')
+      )) {
+        // Fallback for missing new columns (persists via packedNotes)
+        const fallbackPayload: Record<string, any> = {
+          operator_id: validOperatorId,
+          updated_at: timestamp
+        };
+        if (packedNotes !== undefined) {
+          fallbackPayload.notes = packedNotes;
+        }
+        if (operatorStatus === 'USED') {
+          fallbackPayload.status_design = 'TASK_CLOSED';
+        } else if (operatorStatus === 'READY') {
+          fallbackPayload.status_design = 'DESIGN_APPROVED';
+        }
+        await supabase.from('tasks').update(fallbackPayload).eq('id', id);
+      }
+
+      if (userId) {
+        try {
+          await addAuditLog('tasks', id, 'STATUS_TRANSITION', userId, null, { operator_status: operatorStatus, operator_id: validOperatorId, notes });
+        } catch {}
+      }
+    } else {
+      let packedNotes: string | undefined;
+      try {
+        const { data: currentMotion } = await supabase.from('motion_tasks').select('notes').eq('id', id).maybeSingle();
+        packedNotes = packOperatorMetaIntoNotes(currentMotion?.notes, opMeta);
+      } catch {}
+
+      const payload: Record<string, any> = {
+        operator_id: validOperatorId,
+        operator_status: operatorStatus,
+        updated_at: timestamp
+      };
+      if (packedNotes !== undefined) {
+        payload.notes = packedNotes;
+      }
+
+      if (operatorStatus === 'USED') {
+        payload.used_at = resolvedUsedAt;
+        payload.used_by = resolvedUsedBy;
+        payload.usage_notes = resolvedUsageNotes;
+        payload.status_motion = 'COMPLETED';
+      } else if (operatorStatus === 'READY') {
+        payload.status_motion = 'APPROVED';
+        payload.used_at = null;
+        payload.usage_notes = null;
+      }
+
+      let updateErr: any = null;
+      try {
+        const { error } = await supabase.from('motion_tasks').update(payload).eq('id', id);
+        updateErr = error;
+      } catch (err) {
+        updateErr = err;
+      }
+
+      if (updateErr && (
+        updateErr.code === 'PGRST204' ||
+        updateErr.message?.includes('operator_status') ||
+        updateErr.message?.includes('column') ||
+        updateErr.details?.includes('column')
+      )) {
+        // Fallback for missing new columns (persists via packedNotes)
+        const fallbackPayload: Record<string, any> = {
+          updated_at: timestamp
+        };
+        if (packedNotes !== undefined) {
+          fallbackPayload.notes = packedNotes;
+        }
+        if (operatorStatus === 'USED') {
+          fallbackPayload.status_motion = 'COMPLETED';
+        } else if (operatorStatus === 'READY') {
+          fallbackPayload.status_motion = 'APPROVED';
+        }
+        await supabase.from('motion_tasks').update(fallbackPayload).eq('id', id);
+      }
+
+      // If motion has task_id and status is USED, also update parent task
+      if (operatorStatus === 'USED') {
+        try {
+          const { data: mt } = await supabase.from('motion_tasks').select('task_id').eq('id', id).single();
+          if (mt?.task_id) {
+            await supabase.from('tasks').update({
+              operator_id: validOperatorId,
+              status_design: 'TASK_CLOSED',
+              updated_at: timestamp
+            }).eq('id', mt.task_id);
+          }
+        } catch (mErr) {
+          console.warn('Could not update parent task for motion task:', mErr);
+        }
+      }
+
+      if (userId) {
+        try {
+          await addAuditLog('motion_tasks', id, 'STATUS_TRANSITION', userId, null, { operator_status: operatorStatus, operator_id: validOperatorId, notes });
+        } catch {}
+      }
+    }
+  }
+
+  invalidateStoreCache('tasks');
+  invalidateStoreCache('motion_tasks');
+  invalidateStoreCache('tasks_with_relations');
+}
+
+export async function getOperatorTaskItems(): Promise<OperatorTaskItem[]> {
+  const [allTasks, allMotion, users, clients] = await Promise.all([
+    getAllTasksWithRelations(),
+    getMotionTasks(),
+    getUsers(),
+    getClients()
+  ]);
+
+  const userMap = new Map(users.map(u => [u.id, u.full_name]));
+  const clientMap = new Map(clients.map(c => [c.id, c.name]));
+
+  const items: OperatorTaskItem[] = [];
+
+  // 1. Graphic Design approved / closed tasks (including handed over / archived)
+  const approvedTasks = allTasks.filter(t => 
+    t.status_design === 'DESIGN_APPROVED' || 
+    t.status_design === 'TASK_CLOSED' || 
+    Boolean(t.operator_id) || 
+    Boolean((t as any).operator_status)
+  );
+
+  for (const t of approvedTasks) {
+    const rawStatus = (t as any).operator_status;
+    let operatorStatus: OperatorTaskStatus = 'READY';
+    if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
+      operatorStatus = rawStatus;
+    } else if (t.status_design === 'TASK_CLOSED' && t.operator_id) {
+      operatorStatus = 'USED';
+    }
+
+    const operatorName = t.operator_id ? (userMap.get(t.operator_id) || t.operator_name || 'Operator') : null;
+    const usedByName = t.used_by ? (userMap.get(t.used_by) || operatorName || null) : null;
+    const designerName = t.design_pic_id ? (userMap.get(t.design_pic_id) || t.design_pic_name || null) : (t.design_pic_name || null);
+
+    items.push({
+      id: t.id,
+      source_type: 'GRAPHIC_DESIGN',
+      task_code: t.task_code,
+      title: t.campaign_name || t.task_code,
+      campaign_name: t.campaign_name || 'BAU',
+      client_id: t.client_id || null,
+      client_name: t.client_name || clientMap.get(t.client_id) || 'Unknown Brand',
+      platform: t.platform || 'OTHER',
+      pipeline_type: t.pipeline_type || 'GD_MOCKUP',
+      content_type_name: t.content_type_name || null,
+      due_date: t.due_date || null,
+      studio: null,
+      aspect_ratio: null,
+      output_duration_sec: null,
+      designer_or_motion_pic_name: designerName,
+      approved_at: t.approved_at || t.updated_at || t.created_at,
+      asset_name: t.final_asset_name || null,
+      asset_link: t.final_asset_link || null,
+      notes: t.notes || '',
+      operator_id: t.operator_id || null,
+      operator_name: operatorName,
+      operator_status: operatorStatus,
+      used_at: t.used_at || null,
+      used_by: t.used_by || null,
+      used_by_name: usedByName,
+      usage_notes: t.usage_notes || null,
+      attachments: t.attachments || [],
+      raw_task: t
+    });
+  }
+
+  // 2. Motion tasks (approved, completed, or handed over)
+  const approvedMotions = allMotion.filter(mt => 
+    mt.status_motion === 'APPROVED' || 
+    mt.status_motion === 'COMPLETED' || 
+    Boolean(mt.operator_id) || 
+    Boolean((mt as any).operator_status)
+  );
+
+  for (const mt of approvedMotions) {
+    const parentTask = mt.task_id ? allTasks.find(t => t.id === mt.task_id) : null;
+
+    const rawStatus = (mt as any).operator_status;
+    let operatorStatus: OperatorTaskStatus = 'READY';
+    if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
+      operatorStatus = rawStatus;
+    } else if (mt.status_motion === 'COMPLETED' && mt.operator_id) {
+      operatorStatus = 'USED';
+    }
+
+    const operatorName = mt.operator_id ? (userMap.get(mt.operator_id) || 'Operator') : null;
+    const usedByName = mt.used_by ? (userMap.get(mt.used_by) || operatorName || null) : null;
+    const motionPicName = mt.motion_pic_id ? (userMap.get(mt.motion_pic_id) || null) : null;
+
+    const clientId = mt.client_id || parentTask?.client_id || null;
+    const clientName = (clientId ? clientMap.get(clientId) : null) || parentTask?.client_name || 'Unknown Brand';
+    const campaignName = (mt.campaign_type || parentTask?.campaign_name || 'BAU') as string;
+    const platform = (mt.platform || parentTask?.platform || 'OTHER') as string;
+    const taskCode = parentTask?.task_code || `MOT-${mt.id.slice(0, 8)}`;
+
+    items.push({
+      id: mt.id,
+      source_type: 'MOTION',
+      task_code: taskCode,
+      title: `${taskCode} - ${mt.motion_type || campaignName}`,
+      campaign_name: campaignName,
+      client_id: clientId,
+      client_name: clientName,
+      platform: platform,
+      pipeline_type: 'MOTION',
+      content_type_name: mt.motion_type || parentTask?.content_type_name || 'Motion Video',
+      due_date: mt.due_date || parentTask?.due_date || null,
+      studio: mt.studio || 'Jakarta',
+      aspect_ratio: (mt as any).aspect_ratio || null,
+      output_duration_sec: (mt as any).output_duration_sec || null,
+      designer_or_motion_pic_name: motionPicName,
+      approved_at: mt.approved_at || mt.updated_at || mt.created_at,
+      asset_name: 'Render Video Output',
+      asset_link: mt.final_video_link || mt.link_motion || null,
+      notes: mt.notes || '',
+      operator_id: mt.operator_id || null,
+      operator_name: operatorName,
+      operator_status: operatorStatus,
+      used_at: mt.used_at || null,
+      used_by: mt.used_by || null,
+      used_by_name: usedByName,
+      usage_notes: mt.usage_notes || null,
+      attachments: mt.attachments || parentTask?.attachments || [],
+      raw_motion: mt,
+      raw_task: parentTask || undefined
+    });
+  }
+
+  return items;
+}
+
 export async function assignMotionPic(motionTaskId: string, motionPicId: string, userId?: string, difficulty?: MotionDifficulty): Promise<void> {
+  invalidateStoreCache('motion_tasks');
+  invalidateStoreCache('tasks_with_relations');
+  invalidateStoreCache('tasks');
+
   if (!supabase) {
-    localStore.assignMotionPic(motionTaskId, motionPicId);
+    localStore.assignMotionPic(motionTaskId, motionPicId, userId, difficulty);
     return;
   }
   const validPicId = motionPicId && motionPicId.trim() !== '' ? motionPicId : null;
-  const updates: any = {
+  const updates: Record<string, any> = {
     motion_pic_id: validPicId,
     assigned_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
-  const { error } = await supabase.from('motion_tasks').update(updates).eq('id', motionTaskId);
-  if (error) {
-    console.error('Supabase assignMotionPic error:', error);
-    throw new Error(error.message || error.details || 'Gagal assign Motion PIC');
+
+  let updateErr: any = null;
+  try {
+    const { error } = await supabase.from('motion_tasks').update(updates).eq('id', motionTaskId);
+    updateErr = error;
+  } catch (err: any) {
+    updateErr = err;
   }
+
+  if (updateErr && (
+    updateErr.code === 'PGRST204' || 
+    updateErr.message?.includes('assigned_at') || 
+    updateErr.message?.includes('column') || 
+    updateErr.details?.includes('column')
+  )) {
+    const { assigned_at, ...safeUpdates } = updates;
+    const { error: fbErr } = await supabase.from('motion_tasks').update(safeUpdates).eq('id', motionTaskId);
+    if (fbErr) {
+      console.error('Supabase assignMotionPic fallback error:', fbErr.message || fbErr.details || fbErr);
+      throw new Error(fbErr.message || fbErr.details || 'Gagal assign Motion PIC');
+    }
+  } else if (updateErr) {
+    console.error('Supabase assignMotionPic error:', updateErr.message || updateErr.details || updateErr);
+    throw new Error(updateErr.message || updateErr.details || 'Gagal assign Motion PIC');
+  }
+
+  try {
+    localStore.assignMotionPic(motionTaskId, validPicId || '', userId, difficulty);
+  } catch (lsErr) {
+    console.warn('localStore assignMotionPic fallback warning:', lsErr);
+  }
+
+  invalidateStoreCache('motion_tasks');
+  invalidateStoreCache('tasks_with_relations');
+  invalidateStoreCache('tasks');
+
   if (userId) {
-    await addAuditLog('motion_tasks', motionTaskId, 'ASSIGN', userId, null, { motion_pic_id: validPicId, difficulty });
+    try {
+      await addAuditLog('motion_tasks', motionTaskId, 'ASSIGN', userId, null, { motion_pic_id: validPicId, difficulty });
+    } catch (auditErr) {
+      console.warn('Failed to add audit log for assignMotionPic:', auditErr);
+    }
   }
 
   if (validPicId && userId && validPicId !== userId) {
@@ -4313,6 +4934,80 @@ export async function autoArchiveCompletedTasks(referenceDate?: Date): Promise<{
     }
   }
   invalidateStoreCache('tasks');
+  invalidateStoreCache('motion_tasks');
+  invalidateStoreCache('tasks_with_relations');
+  return result;
+}
+
+export async function archiveTask(taskId: string, userId: string): Promise<{
+  success: boolean;
+  message: string;
+  task?: any;
+}> {
+  const result = localStore.archiveTask(taskId, userId);
+
+  if (supabase) {
+    try {
+      const nowIso = new Date().toISOString();
+      const { error } = await supabase.from('tasks').update({
+        is_archived: true,
+        archived_at: nowIso,
+        archived_by: userId,
+        archive_period: result.task?.archive_period || nowIso.slice(0, 7),
+        archive_reason: 'Manual archive from pipeline',
+        restored_at: null,
+        restored_by: null,
+        updated_at: nowIso
+      }).eq('id', taskId);
+
+      if (error && (error.code === 'PGRST204' || error.message?.includes('column') || error.details?.includes('column'))) {
+        await supabase.from('tasks').update({
+          is_archived: true,
+          updated_at: nowIso
+        }).eq('id', taskId);
+      }
+    } catch (err) {
+      console.warn('Supabase archiveTask error:', err);
+    }
+  }
+
+  invalidateStoreCache('tasks');
+  invalidateStoreCache('tasks_with_relations');
+  return result;
+}
+
+export async function archiveMotionTask(motionTaskId: string, userId: string): Promise<{
+  success: boolean;
+  message: string;
+  motionTask?: any;
+}> {
+  const result = localStore.archiveMotionTask(motionTaskId, userId);
+
+  if (supabase) {
+    try {
+      const nowIso = new Date().toISOString();
+      const { error } = await supabase.from('motion_tasks').update({
+        is_archived: true,
+        archived_at: nowIso,
+        archived_by: userId,
+        archive_period: result.motionTask?.archive_period || nowIso.slice(0, 7),
+        archive_reason: 'Manual archive from motion pipeline',
+        restored_at: null,
+        restored_by: null,
+        updated_at: nowIso
+      }).eq('id', motionTaskId);
+
+      if (error && (error.code === 'PGRST204' || error.message?.includes('column') || error.details?.includes('column'))) {
+        await supabase.from('motion_tasks').update({
+          is_archived: true,
+          updated_at: nowIso
+        }).eq('id', motionTaskId);
+      }
+    } catch (err) {
+      console.warn('Supabase archiveMotionTask error:', err);
+    }
+  }
+
   invalidateStoreCache('motion_tasks');
   invalidateStoreCache('tasks_with_relations');
   return result;

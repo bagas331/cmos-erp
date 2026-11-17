@@ -6,8 +6,10 @@ import {
   getTaskWithRelations,
   getRevisions,
   getUsers,
+  getTasks,
   resetStore
 } from '../lib/store';
+import { validateStageTransition } from '../lib/pipeline-router';
 
 async function testStrategicRevisionWorkflow() {
   console.log('[TEST] Testing Strategic Revision Modal & Workflow...');
@@ -69,7 +71,66 @@ async function testStrategicRevisionWorkflow() {
   console.log('   - Reason:', allRevisions[0].reason_category);
   console.log('   - Notes:', allRevisions[0].notes);
 
-  console.log('\n[SUCCESS] Strategic Revision Verification Passed 100%!');
+  // 5. Test Resubmit & Approve -> Spawns GD task
+  updateStratStatus(task.id, 'REVIEW', stratPic.id);
+  const approveRes = updateStratStatus(task.id, 'APPROVED', requester.id);
+  const approvedTask = getTaskWithRelations(task.id)!;
+  assert.strictEqual(approvedTask.status_strat, 'APPROVED', 'Task should be APPROVED');
+  assert.strictEqual(approvedTask.status_design, 'DESIGN_APPROVED', 'status_design should be DESIGN_APPROVED');
+  assert.ok(approvedTask.spawned_design_task_id, 'Should have spawned_design_task_id');
+  const spawnedTaskId = approvedTask.spawned_design_task_id!;
+  const spawnedTask = getTasks().find(t => t.id === spawnedTaskId);
+  assert.ok(spawnedTask, 'Spawned GD task should exist in store');
+  console.log('[PASS] 5. Task approved and spawned GD task:', spawnedTask?.task_code);
+
+  // 6. Test Pulling from APPROVED back to REVIEW (Submit)
+  const canRollbackToReview = validateStageTransition('STRATEGIC', approvedTask.status_strat, 'REVIEW', {
+    hasPic: true,
+    userRole: requester.role_name
+  });
+  assert.strictEqual(canRollbackToReview.allowed, true, 'Rollback from APPROVED to REVIEW should be allowed');
+
+  updateStratStatus(task.id, 'REVIEW', requester.id);
+  const postReviewRollbackTask = getTaskWithRelations(task.id)!;
+  assert.strictEqual(postReviewRollbackTask.status_strat, 'REVIEW', 'Status should be REVIEW');
+  assert.strictEqual(postReviewRollbackTask.status_design, 'STRAT_PENDING', 'status_design should reset to STRAT_PENDING');
+  assert.ok(!postReviewRollbackTask.approved_at, 'approved_at should be cleared');
+  assert.ok(!postReviewRollbackTask.spawned_design_task_id, 'spawned_design_task_id should be cleared');
+  const spawnedAfterReviewRollback = getTasks().find(t => t.id === spawnedTaskId);
+  assert.strictEqual(spawnedAfterReviewRollback, undefined, 'Opsi A: Spawned GD task should be deleted from store');
+  console.log('[PASS] 6. Rollback to REVIEW succeeded without submit modal, cleared status_design and deleted spawned GD task');
+
+  // 7. Re-approve and test Pulling from APPROVED back to REVISION
+  updateStratStatus(task.id, 'APPROVED', requester.id);
+  const reApprovedTask = getTaskWithRelations(task.id)!;
+  assert.strictEqual(reApprovedTask.status_strat, 'APPROVED');
+  assert.ok(reApprovedTask.spawned_design_task_id, 'New spawned GD task created on re-approval');
+  const newSpawnedTaskId = reApprovedTask.spawned_design_task_id!;
+
+  const canRollbackToRevision = validateStageTransition('STRATEGIC', reApprovedTask.status_strat, 'REVISION', {
+    hasPic: true,
+    userRole: requester.role_name
+  });
+  assert.strictEqual(canRollbackToRevision.allowed, true, 'Transition from APPROVED to REVISION must be allowed without error');
+
+  const secondRevisionPayload = {
+    stage: 'STRATEGIC' as const,
+    reason_category: 'CLIENT_CHANGE' as const,
+    notes: 'Klien meminta penyesuaian tagline kampanye.'
+  };
+  requestRevision(task.id, secondRevisionPayload, requester.id);
+
+  const postRevisionRollbackTask = getTaskWithRelations(task.id)!;
+  assert.strictEqual(postRevisionRollbackTask.status_strat, 'REVISION', 'Status should be REVISION');
+  assert.strictEqual(postRevisionRollbackTask.status_design, 'STRAT_PENDING', 'status_design should reset to STRAT_PENDING');
+  assert.ok(!postRevisionRollbackTask.approved_at, 'approved_at should be cleared');
+  assert.ok(!postRevisionRollbackTask.spawned_design_task_id, 'spawned_design_task_id should be cleared');
+  const spawnedAfterRevRollback = getTasks().find(t => t.id === newSpawnedTaskId);
+  assert.strictEqual(spawnedAfterRevRollback, undefined, 'Opsi A: Spawned GD task should be deleted upon revision rollback');
+  assert.strictEqual(postRevisionRollbackTask.strat_revision_count, 2, 'Revision count incremented to 2');
+  console.log('[PASS] 7. Rollback from APPROVED to REVISION succeeded with RevisionModal payload and deleted spawned GD task');
+
+  console.log('\n[SUCCESS] Strategic Revision & Approved Rollback Verification Passed 100%!');
 }
 
 testStrategicRevisionWorkflow().catch(err => {

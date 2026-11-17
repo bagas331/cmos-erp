@@ -376,11 +376,14 @@ export function validateStageTransition(
 
       case 'STRAT_REVISION':
       case 'REVISION':
-        if (currentStatus !== 'REVIEW' && currentStatus !== 'STRAT_REVIEW') {
+        if (currentStatus !== 'REVIEW' && currentStatus !== 'STRAT_REVIEW' && currentStatus !== 'APPROVED') {
           return {
             allowed: false,
             reason: 'Tahapan belum selesai: Request harus melalui tahap "In Progress" dan telah di-submit (Submit) dengan melampirkan deck konsep sebelum dapat diminta revisi.'
           };
+        }
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+          return { allowed: false, reason: 'Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat meminta revisi konsep strategis.' };
         }
         return { allowed: true };
 
