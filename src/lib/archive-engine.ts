@@ -197,10 +197,10 @@ export function getTaskCompletionDate(
 ): string | null {
   if ('status_design' in task) {
     // CreativeTask
-    return task.approved_at || task.submission_date || task.updated_at || null;
+    return task.approved_at || task.submission_date || task.due_date || task.updated_at || task.created_at || null;
   }
   // MotionTask
-  return task.apply_date || task.approved_at || task.updated_at || null;
+  return task.approved_at || task.apply_date || task.due_date || task.production_date || task.updated_at || task.created_at || null;
 }
 
 /**
@@ -260,6 +260,12 @@ export function qualifiesForAutoArchive(
 ): boolean {
   if (task.is_archived === true) return false;
   if (!isTaskInFinalState(task)) return false;
+
+  // If the task was explicitly recovered/restored from Archive during the current month,
+  // keep it on the active board until the next month rollover after restored_at.
+  if (task.restored_at && !isCompletedInPreviousMonth(task.restored_at, referenceDate)) {
+    return false;
+  }
 
   const completionDate = getTaskCompletionDate(task);
   if (!completionDate) return false;

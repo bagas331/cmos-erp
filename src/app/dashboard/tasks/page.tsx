@@ -32,7 +32,7 @@ import { getDesignProductionTracking, formatFriendlyMinutes } from '@/lib/produc
 import { formatDisplayDate, formatDisplayDateTime, cn, sanitizeUrl, getWeekOfMonth, getISOWeekNumber, getWeekRangeLabel, extractErrorMessage, canUserDeleteTask } from '@/lib/utils';
 import { TaskWithRelations, CreateTaskInput, AssignTaskInput, DesignStatus, TaskSource, ReasonCategory, Client, ContentType, User as UserType, StratStatus, TaskComment, PipelineType, WeekPartitionKey, WeekPartitionInfo, TaskAttachment, AttachmentSection } from '@/lib/types';
 import { filterTasksByPipeline, isMockupTask, canForwardToMotion, canUserManagePipeline, validateStageTransition, determineTaskPipeline } from '@/lib/pipeline-router';
-import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask, hasApprovedTaskRolledOverToWeekly } from '@/lib/archive-engine';
+import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask, hasApprovedTaskRolledOverToWeekly, qualifiesForAutoArchive } from '@/lib/archive-engine';
 import {
   Plus, Search, Filter, LayoutGrid, List, X, ChevronRight, ChevronDown, Trash2,
   User, Clock, Tag, Send, RotateCcw, CheckCircle2, Undo2, Play, Edit3,
@@ -619,6 +619,7 @@ function TasksPageContent() {
       const res = await restoreTask(taskId, user.id, user);
       if (res.success) {
         await refreshTasks();
+        setMainTab('active');
         alert('Card berhasil dipulihkan (restored) ke papan kerja aktif.');
       } else {
         alert(`Gagal memulihkan card: ${res.message}`);
@@ -698,7 +699,7 @@ function TasksPageContent() {
   }, [tasks]);
 
   const gdNonMockupActiveCount = useMemo(() => {
-    return filterTasksByPipeline(tasks, 'GD_NON_MOCKUP', { includeArchived: true }).filter(t => !t.is_archived).length;
+    return filterTasksByPipeline(tasks, 'GD_NON_MOCKUP', { includeArchived: true }).filter(t => !t.is_archived && !qualifiesForAutoArchive(t)).length;
   }, [tasks]);
 
   const motionActiveCount = useMemo(() => {
@@ -723,9 +724,9 @@ function TasksPageContent() {
 
   const pipelineTasks = useMemo(() => {
     if (activePipeline === 'GD_NON_MOCKUP') {
-      return filterTasksByPipeline(tasks, activePipeline, { includeArchived: true }).filter(t => !t.is_archived);
+      return filterTasksByPipeline(tasks, activePipeline, { includeArchived: true }).filter(t => !t.is_archived && !qualifiesForAutoArchive(t));
     }
-    return filterTasksByPipeline(tasks, activePipeline);
+    return filterTasksByPipeline(tasks, activePipeline).filter(t => !qualifiesForAutoArchive(t));
   }, [tasks, activePipeline]);
 
   // Unique available brands across clients and pipeline tasks
@@ -843,7 +844,7 @@ function TasksPageContent() {
           if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
             return false;
           }
-          const approvalDateStr = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+          const approvalDateStr = t.restored_at || t.approved_at || t.submission_date || t.updated_at || t.created_at;
           if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
             return false;
           }
@@ -864,7 +865,7 @@ function TasksPageContent() {
             if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
               return false;
             }
-            const approvalDateStr = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+            const approvalDateStr = t.restored_at || t.approved_at || t.submission_date || t.updated_at || t.created_at;
             return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
           }
           return (t.status_design === 'DESIGN_APPROVED' || (t.status_design === 'TASK_CLOSED' && Boolean(t.restored_at)))
@@ -986,11 +987,15 @@ function TasksPageContent() {
   const accessibleApprovedTasks = useMemo(() => {
     if (!user) return [];
     let list = tasks.filter(t => {
+      if (determineTaskPipeline(t) !== activePipeline) return false;
+      if (activePipeline === 'GD_NON_MOCKUP') {
+        // In E-Commerce Pipeline, tasks enter Archive automatically on month rollover (or manual archive)
+        return Boolean(t.is_archived === true || qualifiesForAutoArchive(t));
+      }
       if (t.restored_at && !t.is_archived) return false;
       const isStrat = t.pipeline_type === 'STRATEGIC' || Boolean(t.requires_strategic_concept);
       const isApprovedOrClosed = t.is_archived === true || t.status_design === 'DESIGN_APPROVED' || t.status_design === 'TASK_CLOSED' || Boolean(t.operator_id) || Boolean(t.operator_status) || (isStrat && t.status_strat === 'APPROVED');
-      if (!isApprovedOrClosed) return false;
-      return determineTaskPipeline(t) === activePipeline;
+      return isApprovedOrClosed;
     });
     
     // Role-Based Access Control
@@ -1601,7 +1606,7 @@ function TasksPageContent() {
                     if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
                       return false;
                     }
-                    const approvalDateStr = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+                    const approvalDateStr = t.restored_at || t.approved_at || t.submission_date || t.updated_at || t.created_at;
                     if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
                       return false;
                     }
@@ -1622,7 +1627,7 @@ function TasksPageContent() {
                       if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
                         return false;
                       }
-                      const approvalDateStr = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+                      const approvalDateStr = t.restored_at || t.approved_at || t.submission_date || t.updated_at || t.created_at;
                       return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
                     }
                     return (t.status_design === 'DESIGN_APPROVED' || (t.status_design === 'TASK_CLOSED' && Boolean(t.restored_at)))

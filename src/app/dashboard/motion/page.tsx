@@ -64,7 +64,7 @@ import {
   TaskAttachment,
   AttachmentSection
 } from '@/lib/types';
-import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask, hasApprovedTaskRolledOverToWeekly } from '@/lib/archive-engine';
+import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask, hasApprovedTaskRolledOverToWeekly, qualifiesForAutoArchive } from '@/lib/archive-engine';
 import { validateStageTransition } from '@/lib/pipeline-router';
 import { ModalPortal } from '@/components/modal-portal';
 import { useAuth } from '@/lib/auth';
@@ -432,6 +432,7 @@ function MotionPageContent() {
       const res = await restoreMotionTask(motionTaskId, user.id, user);
       if (res.success) {
         await refresh();
+        setMainTab('active');
         alert('Card Motion berhasil dipulihkan (restored) ke board aktif.');
       } else {
         alert(`Gagal memulihkan card: ${res.message}`);
@@ -474,7 +475,7 @@ function MotionPageContent() {
   // 1. All Accessible Approved Motion Tasks (Archive Base with RBAC)
   const accessibleApprovedMotionTasks = useMemo(() => {
     if (!user) return [];
-    let list = motionTasks.filter(mt => (mt.is_archived === true || mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED' || Boolean((mt as any).operator_id) || Boolean(mt.operator_status)) && (!mt.restored_at || mt.is_archived === true));
+    let list = motionTasks.filter(mt => Boolean(mt.is_archived === true || qualifiesForAutoArchive(mt)));
     
     // Role-Based Access Control
     if (!['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(user.role_name)) {
@@ -516,7 +517,7 @@ function MotionPageContent() {
   }, [mainTab, accessibleApprovedMotionTasks.length]);
 
   const activeMotionTasksCount = useMemo(() => {
-    return motionTasks.filter(mt => !mt.is_archived).length;
+    return motionTasks.filter(mt => !mt.is_archived && !qualifiesForAutoArchive(mt)).length;
   }, [motionTasks]);
 
   const approvedMotionTasksCount = accessibleApprovedMotionTasks.length;
@@ -969,7 +970,7 @@ function MotionPageContent() {
   // Scoped active motion tasks filtered by brand and text search
   const baseScopedMotionTasks = useMemo(() => {
     return motionTasks.filter(mt => {
-      if (mt.is_archived === true) return false;
+      if (mt.is_archived === true || qualifiesForAutoArchive(mt)) return false;
       const clientName = mt.parentTask?.client_name || allClients.find(c => c.id === mt.client_id)?.name || 'Unknown Client';
       const matchesBrand = selectedBrand === 'all' || clientName === selectedBrand;
       return matchMotionSearch(mt) && matchesBrand;
@@ -1067,7 +1068,7 @@ function MotionPageContent() {
           if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
             return false;
           }
-          const approvalDateStr = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+          const approvalDateStr = mt.restored_at || mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
           if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
             return false;
           }
@@ -1087,7 +1088,7 @@ function MotionPageContent() {
           if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
             return false;
           }
-          const approvalDateStr = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+          const approvalDateStr = mt.restored_at || mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
           return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
         }
         return mt.status_motion === col.status;
@@ -1395,7 +1396,7 @@ function MotionPageContent() {
                         if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
                           return false;
                         }
-                        const approvalDateStr = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+                        const approvalDateStr = mt.restored_at || mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
                         if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
                           return false;
                         }
@@ -1415,7 +1416,7 @@ function MotionPageContent() {
                         if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
                           return false;
                         }
-                        const approvalDateStr = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+                        const approvalDateStr = mt.restored_at || mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
                         return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
                       }
                       return mt.status_motion === col.status;

@@ -21,7 +21,7 @@ import { generateUUID, generateTaskCode, getCurrentYear, safeJsonParse, sanitize
 import { checkRateLimit } from './rate-limiter';
 import { canUserAccessTaskChat, canUserEditComment, canUserDeleteComment, getInvolvedUserIds } from './chat-auth';
 import { determineTaskPipeline, isMockupTask, canForwardToMotion } from './pipeline-router';
-import { computeArchivePeriod, canUserRestoreTask, qualifiesForAutoArchive } from './archive-engine';
+import { computeArchivePeriod, canUserRestoreTask, qualifiesForAutoArchive, getTaskCompletionDate } from './archive-engine';
 
 export { getInvolvedUserIds };
 import {
@@ -4974,16 +4974,50 @@ export async function autoArchiveCompletedTasks(referenceDate?: Date): Promise<{
       const ref = referenceDate || new Date();
       const nowIso = ref.toISOString();
       const [tasksRes, motionRes] = await Promise.all([
-        supabase.from('tasks').select('*').eq('is_archived', false),
-        supabase.from('motion_tasks').select('*').eq('is_archived', false),
+        supabase.from('tasks').select('*'),
+        supabase.from('motion_tasks').select('*'),
       ]);
 
       const dbTasksToArchive: CreativeTask[] = Array.isArray(tasksRes.data)
-        ? (tasksRes.data as CreativeTask[]).filter((t) => qualifiesForAutoArchive(t, ref))
+        ? (tasksRes.data as CreativeTask[]).filter((t) => !t.is_archived && qualifiesForAutoArchive(t, ref))
         : [];
       const dbMotionToArchive: MotionTask[] = Array.isArray(motionRes.data)
-        ? (motionRes.data as MotionTask[]).filter((m) => qualifiesForAutoArchive(m, ref))
+        ? (motionRes.data as MotionTask[]).filter((m) => !m.is_archived && qualifiesForAutoArchive(m, ref))
         : [];
+
+      for (const t of dbTasksToArchive) {
+        const period = computeArchivePeriod(getTaskCompletionDate(t) || nowIso);
+        await supabase
+          .from('tasks')
+          .update({
+            is_archived: true,
+            archived_at: nowIso,
+            archived_by: 'system',
+            archive_period: period,
+            archive_reason: 'Monthly auto-archive of completed tasks',
+            restored_at: null,
+            restored_by: null,
+            updated_at: nowIso,
+          })
+          .eq('id', t.id);
+      }
+
+      for (const m of dbMotionToArchive) {
+        const period = computeArchivePeriod(getTaskCompletionDate(m) || nowIso);
+        await supabase
+          .from('motion_tasks')
+          .update({
+            is_archived: true,
+            archived_at: nowIso,
+            archived_by: 'system',
+            archive_period: period,
+            archive_reason: 'Monthly auto-archive of completed motion tasks',
+            restored_at: null,
+            restored_by: null,
+            updated_at: nowIso,
+          })
+          .eq('id', m.id);
+      }
 
       const taskIds = Array.from(
         new Set([...result.archivedTasks, ...dbTasksToArchive.map((t) => t.id)])
@@ -4991,31 +5025,6 @@ export async function autoArchiveCompletedTasks(referenceDate?: Date): Promise<{
       const motionIds = Array.from(
         new Set([...result.archivedMotionTasks, ...dbMotionToArchive.map((m) => m.id)])
       );
-
-      if (taskIds.length > 0) {
-        await supabase
-          .from('tasks')
-          .update({
-            is_archived: true,
-            archived_at: nowIso,
-            archived_by: 'system',
-            archive_period: computeArchivePeriod(nowIso),
-            archive_reason: 'Monthly auto-archive of completed tasks',
-          })
-          .in('id', taskIds);
-      }
-      if (motionIds.length > 0) {
-        await supabase
-          .from('motion_tasks')
-          .update({
-            is_archived: true,
-            archived_at: nowIso,
-            archived_by: 'system',
-            archive_period: computeArchivePeriod(nowIso),
-            archive_reason: 'Monthly auto-archive of completed motion tasks',
-          })
-          .in('id', motionIds);
-      }
 
       result = {
         archivedTasks: taskIds,
@@ -5162,12 +5171,24 @@ export async function restoreTask(taskId: string, userId: string, userOverride?:
     };
   }
 
-  const localResult = localStore.restoreTask(taskId, userId, user);
+  let localResult: { success: boolean; message: string; task?: any } = {
+    success: true,
+    message: 'Task berhasil dikembalikan dari arsip.',
+  };
+  try {
+    if (typeof localStore.restoreTask === 'function') {
+      localResult = localStore.restoreTask(taskId, userId, user);
+    }
+  } catch {}
 
   if (supabase) {
     const nowIso = new Date().toISOString();
     const { data, error } = await supabase.from('tasks').update({
       is_archived: false,
+      archived_at: null,
+      archived_by: null,
+      archive_period: null,
+      archive_reason: null,
       restored_at: nowIso,
       restored_by: userId,
       updated_at: nowIso
@@ -5248,12 +5269,24 @@ export async function restoreMotionTask(motionTaskId: string, userId: string, us
     };
   }
 
-  const localResult = localStore.restoreMotionTask(motionTaskId, userId, user);
+  let localResult: { success: boolean; message: string; motionTask?: any } = {
+    success: true,
+    message: 'Motion task berhasil dikembalikan dari arsip.',
+  };
+  try {
+    if (typeof localStore.restoreMotionTask === 'function') {
+      localResult = localStore.restoreMotionTask(motionTaskId, userId, user);
+    }
+  } catch {}
 
   if (supabase) {
     const nowIso = new Date().toISOString();
     const { data, error } = await supabase.from('motion_tasks').update({
       is_archived: false,
+      archived_at: null,
+      archived_by: null,
+      archive_period: null,
+      archive_reason: null,
       restored_at: nowIso,
       restored_by: userId,
       updated_at: nowIso
