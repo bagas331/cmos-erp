@@ -3432,10 +3432,15 @@ export interface DashboardStatsFilterOptions {
   filterDateTo?: string;
 }
 
-export async function getDesignerWorkloads(filterMonth?: string, filterYear?: string, filterWeek?: string): Promise<DesignerWorkload[]> {
-  const users = await getUsers();
+export async function getDesignerWorkloads(
+  filterMonth?: string,
+  filterYear?: string,
+  filterWeek?: string,
+  preloaded?: { users?: User[]; tasks?: CreativeTask[] | TaskWithRelations[] }
+): Promise<DesignerWorkload[]> {
+  const users = preloaded?.users ?? (await getUsers());
   const designers = users.filter(u => u.role_name === 'DESIGNER' || u.role_name === 'TEAM_LEAD');
-  let tasks = await getTasks();
+  let tasks: CreativeTask[] = preloaded?.tasks ? [...preloaded.tasks] : await getTasks();
 
   // Exclude archived tasks from workload calculation
   tasks = tasks.filter(t => !isTaskArchived(t));
@@ -3488,7 +3493,8 @@ export async function getDashboardStats(
   filterYearArg?: string,
   filterDateFromArg?: string,
   filterDateToArg?: string,
-  filterWeekArg?: string
+  filterWeekArg?: string,
+  preloaded?: { tasks?: TaskWithRelations[]; motionTasks?: MotionTask[] }
 ): Promise<DashboardStats> {
   let filterMonth: string | undefined;
   let filterYear: string | undefined;
@@ -3510,8 +3516,10 @@ export async function getDashboardStats(
     filterWeek = filterWeekArg;
   }
 
-  let tasks = await getAllTasksWithRelations();
-  let motionTasks = await getMotionTasks();
+  let [tasks, motionTasks] = await Promise.all([
+    preloaded?.tasks ? Promise.resolve(preloaded.tasks) : getAllTasksWithRelations(),
+    preloaded?.motionTasks ? Promise.resolve(preloaded.motionTasks) : getMotionTasks(),
+  ]);
 
   // Exclude non-completed archived tasks from operational stats (keep completed tasks so Completed/SLA metrics stay accurate)
   tasks = tasks.filter(t => !isTaskArchived(t) || isTaskDone(t));

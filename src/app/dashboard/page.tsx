@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 
 import { useAuth } from '@/lib/auth';
 import { usePersistedState } from '@/lib/use-persistent-state';
-import { getDashboardStats, getAllTasksWithRelations, getDesignerWorkloads } from '@/lib/supabase-store';
+import { getDashboardStats, getAllTasksWithRelations, getDesignerWorkloads, getUsers, getMotionTasks } from '@/lib/supabase-store';
 import { isTaskArchived, isTaskDone, matchesPeriod } from '@/lib/task-status';
 import { DESIGN_STATUS_COLORS, DESIGN_STATUS_LABELS, EXCELLENCE_COLORS, EXCELLENCE_LABELS } from '@/lib/constants';
 import { formatDisplayDate, getMonthName, getInitials, getPriorityDetails, getDueDateSemanticStatus } from '@/lib/utils';
@@ -30,10 +30,24 @@ export default function DashboardPage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [s, w, allTasks] = await Promise.all([
-        getDashboardStats({ filterMonth, filterYear, filterWeek }),
-        getDesignerWorkloads(filterMonth, filterYear, filterWeek),
-        getAllTasksWithRelations()
+      const [allTasks, allUsers, motionTasks] = await Promise.all([
+        getAllTasksWithRelations(),
+        getUsers(),
+        getMotionTasks(),
+      ]);
+      const [s, w] = await Promise.all([
+        getDashboardStats(
+          { filterMonth, filterYear, filterWeek },
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { tasks: allTasks, motionTasks }
+        ),
+        getDesignerWorkloads(filterMonth, filterYear, filterWeek, {
+          users: allUsers,
+          tasks: allTasks,
+        }),
       ]);
       setStats(s);
       setWorkloads(w);
