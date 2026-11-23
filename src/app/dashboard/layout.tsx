@@ -14,7 +14,7 @@ import {
   Settings, Database, Calendar, LogOut, Bell,
   Building2, FileType, X, CheckCheck, Search, Menu,
   MessageSquare, RefreshCw, AlertTriangle, CheckCircle2,
-  PanelLeftClose, PanelLeftOpen, Compass, Layers, ShoppingBag, Archive,
+  PanelLeftClose, PanelLeftOpen, Compass, Layers, ShoppingBag,
   CalendarDays, TrendingUp, ShieldCheck, Plus, Timer, Sparkles
 } from 'lucide-react';
 import { formatRelativeTime } from '@/lib/utils';
@@ -56,7 +56,6 @@ const NAV_SECTIONS: NavSectionConfig[] = [
       { href: '/dashboard/capacity', label: 'Workload & Capacity', icon: Users, roles: ALL_TEAM_ROLES },
       { href: '/dashboard/productivity', label: 'Productivity Tracker', icon: Timer, roles: ALL_TEAM_ROLES },
       { href: '/dashboard/reports', label: 'Reports & Analytics', icon: TrendingUp, roles: ALL_TEAM_ROLES },
-      { href: '/dashboard/archive', label: 'Archived Tasks', icon: Archive, roles: ALL_TEAM_ROLES },
     ],
   },
   {
