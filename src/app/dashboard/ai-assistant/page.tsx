@@ -159,6 +159,9 @@ export default function AiAssistantPage() {
       });
       const json = await res.json().catch(() => null);
       if (res.status === 401) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('cmoms:auth-expired'));
+        }
         return {
           configured: false,
           model: 'gemini-3.1-flash-lite',

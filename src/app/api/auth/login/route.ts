@@ -1,7 +1,34 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { signSessionToken } from '@/lib/server-auth';
+import { signSessionToken, resolveAuthenticatedUser } from '@/lib/server-auth';
 import { supabaseAdmin } from '@/lib/supabase';
+
+/**
+ * GET /api/auth/login
+ * Verifies whether the current browser has a valid server session cookie/token.
+ */
+export async function GET(req: Request) {
+  try {
+    const user = await resolveAuthenticatedUser(req);
+    if (!user) {
+      return NextResponse.json(
+        { success: false, authenticated: false, user: null },
+        { status: 401 }
+      );
+    }
+    const { password_hash: _pw, ...safeUser } = user as unknown as Record<string, unknown>;
+    return NextResponse.json({
+      success: true,
+      authenticated: true,
+      user: safeUser,
+    });
+  } catch {
+    return NextResponse.json(
+      { success: false, authenticated: false, user: null },
+      { status: 500 }
+    );
+  }
+}
 
 /**
  * Constant-time string comparison to prevent timing attacks

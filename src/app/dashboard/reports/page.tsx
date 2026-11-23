@@ -431,6 +431,14 @@ export default function ReportsPage() {
 
         {/* Global Month & Year Filter Bar & Quick Actions */}
         <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            href="/dashboard/reports/issues"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500/15 text-amber-400 border border-amber-500/30 hover:bg-amber-500/25 transition-colors shadow-xs"
+          >
+            <AlertCircle className="w-3.5 h-3.5" />
+            <span>Reporting Kendala Mingguan</span>
+          </Link>
+
           <div className="flex items-center gap-2 bg-[var(--bg-card)] p-1.5 rounded-lg border border-[var(--border-primary)] shadow-sm">
             <Calendar className="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0 ml-1" />
             

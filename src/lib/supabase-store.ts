@@ -19,9 +19,11 @@ import { DIFFICULTY_WEIGHTS, DESIGN_STATUS_LABELS, MOTION_STATUS_LABELS, CAMPAIG
 import { calculateBusinessDays, evaluateOperationalExcellence } from './sla-engine';
 import { generateUUID, generateTaskCode, getCurrentYear, safeJsonParse, sanitizeUrl, sanitizeChatMessage, validateChatAttachment, sanitizeChatMediaUrl } from './utils';
 import { checkRateLimit } from './rate-limiter';
-import { canUserAccessTaskChat, canUserEditComment, canUserDeleteComment } from './chat-auth';
+import { canUserAccessTaskChat, canUserEditComment, canUserDeleteComment, getInvolvedUserIds } from './chat-auth';
 import { determineTaskPipeline, isMockupTask, canForwardToMotion } from './pipeline-router';
-import { computeArchivePeriod, canUserRestoreTask } from './archive-engine';
+import { computeArchivePeriod, canUserRestoreTask, qualifiesForAutoArchive } from './archive-engine';
+
+export { getInvolvedUserIds };
 import {
   enqueueGoogleSheetsSync,
   buildTaskSyncPayload,
@@ -105,12 +107,12 @@ export async function getUsers(): Promise<User[]> {
     if (supabase) {
       try {
         const { data, error } = await supabase.from('users').select('*');
-        if (!error && data && data.length > 0) return data as User[];
+        if (!error && Array.isArray(data) && data.length > 0) return data as User[];
       } catch (err) {
-        console.warn('Supabase getUsers failed, using localStore fallback:', err);
+        console.warn('Turso getUsers query warning:', err);
       }
     }
-    return localStore.getUsers();
+    return typeof localStore.getUsers === 'function' ? localStore.getUsers() : [];
   }, 4000);
 }
 
@@ -119,12 +121,12 @@ export async function getClients(): Promise<Client[]> {
     if (supabase) {
       try {
         const { data, error } = await supabase.from('clients').select('*');
-        if (!error && data && data.length > 0) return data as Client[];
+        if (!error && Array.isArray(data) && data.length > 0) return data as Client[];
       } catch (err) {
-        console.warn('Supabase getClients failed, using localStore fallback:', err);
+        console.warn('Turso getClients query warning:', err);
       }
     }
-    return localStore.getClients();
+    return typeof localStore.getClients === 'function' ? localStore.getClients() : [];
   }, 5000);
 }
 
@@ -133,12 +135,12 @@ export async function getContentTypes(): Promise<ContentType[]> {
     if (supabase) {
       try {
         const { data, error } = await supabase.from('content_types').select('*');
-        if (!error && data && data.length > 0) return data as ContentType[];
+        if (!error && Array.isArray(data) && data.length > 0) return data as ContentType[];
       } catch (err) {
-        console.warn('Supabase getContentTypes failed, using localStore fallback:', err);
+        console.warn('Turso getContentTypes query warning:', err);
       }
     }
-    return localStore.getContentTypes();
+    return typeof localStore.getContentTypes === 'function' ? localStore.getContentTypes() : [];
   }, 5000);
 }
 
@@ -147,7 +149,7 @@ export async function getHolidays(): Promise<Holiday[]> {
     if (supabase) {
       try {
         const { data, error } = await supabase.from('holidays').select('*');
-        if (!error && data && data.length > 0) {
+        if (!error && Array.isArray(data) && data.length > 0) {
           return (data || []).map((h: any) => ({
             ...h,
             holiday_date: h.holiday_date || h.date,
@@ -158,10 +160,10 @@ export async function getHolidays(): Promise<Holiday[]> {
           })) as Holiday[];
         }
       } catch (err) {
-        console.warn('Supabase getHolidays failed, using localStore fallback:', err);
+        console.warn('Turso getHolidays query warning:', err);
       }
     }
-    return localStore.getHolidays();
+    return typeof localStore.getHolidays === 'function' ? localStore.getHolidays() : [];
   }, 5000);
 
   // Background auto-sync if calendar is stale or missing current year
@@ -197,8 +199,10 @@ export async function getTasks(): Promise<CreativeTask[]> {
             }
             const { meta: notesOpMeta, cleanNotes } = extractOperatorMetaFromNotes(displayNotes);
             const localOpMeta = localOpMap[`GRAPHIC_DESIGN:${t.id}`] || {};
-            if (taskAttachments.length === 0) {
-              taskAttachments = localStore.getTaskAttachments(t.id);
+            if (taskAttachments.length === 0 && typeof localStore.getTaskAttachments === 'function') {
+              try {
+                taskAttachments = localStore.getTaskAttachments(t.id);
+              } catch {}
             }
             return {
               ...t,
@@ -213,10 +217,11 @@ export async function getTasks(): Promise<CreativeTask[]> {
           });
         }
       } catch (err) {
-        console.warn('Supabase getTasks failed, using localStore fallback:', err);
+        console.warn('Turso getTasks query warning:', err);
       }
+      return [];
     }
-    return localStore.getTasks();
+    return typeof localStore.getTasks === 'function' ? localStore.getTasks() : [];
   }, 2000);
 }
 
@@ -245,11 +250,15 @@ export async function getMotionTasks(): Promise<MotionTask[]> {
             }
             const { meta: notesOpMeta, cleanNotes } = extractOperatorMetaFromNotes(displayNotes);
             const localOpMeta = localOpMap[`MOTION:${m.id}`] || {};
-            if (motionAttachments.length === 0) {
-              motionAttachments = localStore.getTaskAttachments(m.id);
+            if (motionAttachments.length === 0 && typeof localStore.getTaskAttachments === 'function') {
+              try {
+                motionAttachments = localStore.getTaskAttachments(m.id);
+              } catch {}
             }
-            if (motionAttachments.length === 0 && m.task_id) {
-              motionAttachments = localStore.getTaskAttachments(m.task_id);
+            if (motionAttachments.length === 0 && m.task_id && typeof localStore.getTaskAttachments === 'function') {
+              try {
+                motionAttachments = localStore.getTaskAttachments(m.task_id);
+              } catch {}
             }
 
             return {
@@ -271,10 +280,11 @@ export async function getMotionTasks(): Promise<MotionTask[]> {
           }) as MotionTask[];
         }
       } catch (err) {
-        console.warn('Supabase getMotionTasks failed, using localStore fallback:', err);
+        console.warn('Turso getMotionTasks query warning:', err);
       }
+      return [];
     }
-    return localStore.getMotionTasks();
+    return typeof localStore.getMotionTasks === 'function' ? localStore.getMotionTasks() : [];
   }, 2000);
 }
 
@@ -288,10 +298,11 @@ export async function getNotifications(userId: string): Promise<Notification[]> 
           .order('created_at', { ascending: false });
         if (!error && data) return data as Notification[];
       } catch (err) {
-        console.warn('Supabase getNotifications failed, using localStore fallback:', err);
+        console.warn('Turso getNotifications query warning:', err);
       }
+      return [];
     }
-    return localStore.getUserNotifications(userId);
+    return typeof localStore.getUserNotifications === 'function' ? localStore.getUserNotifications(userId) : [];
   }, 2000);
 }
 
@@ -648,8 +659,10 @@ export async function getAllTasksWithRelations(): Promise<TaskWithRelations[]> {
                 displayNotes = displayNotes.replace(/\[ATTACHMENTS:\[[\s\S]*?\]\]\n?/g, '').trim();
               }
             }
-            if (taskAttachments.length === 0) {
-              taskAttachments = localStore.getTaskAttachments(t.id);
+            if (taskAttachments.length === 0 && typeof localStore.getTaskAttachments === 'function') {
+              try {
+                taskAttachments = localStore.getTaskAttachments(t.id);
+              } catch {}
             }
 
             // Extract source strategic task ID from column or notes
@@ -773,11 +786,12 @@ export async function getAllTasksWithRelations(): Promise<TaskWithRelations[]> {
           });
         }
       } catch (err) {
-        console.warn('Supabase getAllTasksWithRelations failed, using localStore fallback:', err);
+        console.warn('Turso getAllTasksWithRelations query warning:', err);
       }
+      return [];
     }
 
-    return localStore.getAllTasksWithRelations();
+    return typeof localStore.getAllTasksWithRelations === 'function' ? localStore.getAllTasksWithRelations() : [];
   }, 2000);
 }
 
@@ -865,8 +879,10 @@ export async function getTaskById(taskIdOrCode: string): Promise<TaskWithRelatio
             displayNotes = displayNotes.replace(/\[ATTACHMENTS:\[[\s\S]*?\]\]\n?/g, '').trim();
           }
         }
-        if (taskAttachments.length === 0) {
-          taskAttachments = localStore.getTaskAttachments(t.id);
+        if (taskAttachments.length === 0 && typeof localStore.getTaskAttachments === 'function') {
+          try {
+            taskAttachments = localStore.getTaskAttachments(t.id);
+          } catch {}
         }
 
         const isMockup = isMockupTask({
@@ -911,14 +927,18 @@ export async function getTaskById(taskIdOrCode: string): Promise<TaskWithRelatio
         } as TaskWithRelations;
       }
     } catch (err) {
-      console.warn('Supabase getTaskById failed, falling back to localStore:', err);
+      console.warn('Turso getTaskById query warning:', err);
     }
+    return null;
   }
 
   // Fallback to localStore
-  return localStore.getTaskWithRelations(taskIdOrCode) || 
-         localStore.getAllTasksWithRelations().find(t => t.id === taskIdOrCode || t.task_code === taskIdOrCode) || 
-         null;
+  if (typeof localStore.getTaskWithRelations === 'function') {
+    return localStore.getTaskWithRelations(taskIdOrCode) ||
+           localStore.getAllTasksWithRelations().find(t => t.id === taskIdOrCode || t.task_code === taskIdOrCode) ||
+           null;
+  }
+  return null;
 }
 
 // --- UNIQUE TASK CODE GENERATOR & SAFE INSERTION ---
@@ -1241,61 +1261,7 @@ export async function addAuditLog(
   }]);
 }
 
-export function getInvolvedUserIds(
-  task?: {
-    created_by?: string | null;
-    design_pic_id?: string | null;
-    strat_pic_id?: string | null;
-    strat_pic_ids?: string[] | null;
-    operator_id?: string | null;
-    notes?: string | null;
-    motion_task?: { motion_pic_id?: string | null } | null;
-    motion_tasks?: Array<{ motion_pic_id?: string | null }>;
-  } | null,
-  excludeUserId?: string
-): string[] {
-  if (!task) return [];
-  const ids = new Set<string>();
-
-  if (task.created_by) ids.add(task.created_by);
-  if (task.design_pic_id) ids.add(task.design_pic_id);
-  if (task.strat_pic_id) ids.add(task.strat_pic_id);
-  if (task.strat_pic_ids && Array.isArray(task.strat_pic_ids)) {
-    task.strat_pic_ids.forEach(id => {
-      if (id && typeof id === 'string' && id.trim()) ids.add(id.trim());
-    });
-  }
-  if (task.notes && task.notes.includes('[STRAT_PICS:')) {
-    const match = task.notes.match(/\[STRAT_PICS:(\[[\s\S]*?\])\]/);
-    if (match) {
-      try {
-        const parsed = JSON.parse(match[1]) as string[];
-        if (Array.isArray(parsed)) {
-          parsed.forEach(id => {
-            if (id && typeof id === 'string' && id.trim()) ids.add(id.trim());
-          });
-        }
-      } catch {
-        // ignore parse error
-      }
-    }
-  }
-  if (task.operator_id) ids.add(task.operator_id);
-  if (task.motion_task?.motion_pic_id) {
-    ids.add(task.motion_task.motion_pic_id);
-  }
-  if (task.motion_tasks && Array.isArray(task.motion_tasks)) {
-    task.motion_tasks.forEach(m => {
-      if (m?.motion_pic_id) ids.add(m.motion_pic_id);
-    });
-  }
-
-  if (excludeUserId) {
-    ids.delete(excludeUserId);
-  }
-
-  return Array.from(ids).filter(id => Boolean(id && id.trim()));
-}
+// getInvolvedUserIds is now defined in ./chat-auth and re-exported at top of file
 
 // Sliding deduplication window to prevent duplicate notifications during rapid event firing or reconnects
 const recentNotifDedupe = new Map<string, number>();
@@ -4986,23 +4952,71 @@ export async function autoArchiveCompletedTasks(referenceDate?: Date): Promise<{
   archivedTasks: string[];
   archivedMotionTasks: string[];
 }> {
-  const result = localStore.autoArchiveCompletedTasks(referenceDate);
+  let result: { archivedTasks: string[]; archivedMotionTasks: string[] } = {
+    archivedTasks: [],
+    archivedMotionTasks: [],
+  };
+
+  if (typeof localStore.autoArchiveCompletedTasks === 'function') {
+    try {
+      result = localStore.autoArchiveCompletedTasks(referenceDate);
+    } catch {}
+  }
+
   if (supabase) {
-    if (result.archivedTasks.length > 0) {
-      await supabase.from('tasks').update({
-        is_archived: true,
-        archived_at: new Date().toISOString(),
-        archived_by: 'system',
-        archive_reason: 'Monthly auto-archive of completed tasks'
-      }).in('id', result.archivedTasks);
-    }
-    if (result.archivedMotionTasks.length > 0) {
-      await supabase.from('motion_tasks').update({
-        is_archived: true,
-        archived_at: new Date().toISOString(),
-        archived_by: 'system',
-        archive_reason: 'Monthly auto-archive of completed motion tasks'
-      }).in('id', result.archivedMotionTasks);
+    try {
+      const ref = referenceDate || new Date();
+      const nowIso = ref.toISOString();
+      const [tasksRes, motionRes] = await Promise.all([
+        supabase.from('tasks').select('*').eq('is_archived', false),
+        supabase.from('motion_tasks').select('*').eq('is_archived', false),
+      ]);
+
+      const dbTasksToArchive: CreativeTask[] = Array.isArray(tasksRes.data)
+        ? (tasksRes.data as CreativeTask[]).filter((t) => qualifiesForAutoArchive(t, ref))
+        : [];
+      const dbMotionToArchive: MotionTask[] = Array.isArray(motionRes.data)
+        ? (motionRes.data as MotionTask[]).filter((m) => qualifiesForAutoArchive(m, ref))
+        : [];
+
+      const taskIds = Array.from(
+        new Set([...result.archivedTasks, ...dbTasksToArchive.map((t) => t.id)])
+      );
+      const motionIds = Array.from(
+        new Set([...result.archivedMotionTasks, ...dbMotionToArchive.map((m) => m.id)])
+      );
+
+      if (taskIds.length > 0) {
+        await supabase
+          .from('tasks')
+          .update({
+            is_archived: true,
+            archived_at: nowIso,
+            archived_by: 'system',
+            archive_period: computeArchivePeriod(nowIso),
+            archive_reason: 'Monthly auto-archive of completed tasks',
+          })
+          .in('id', taskIds);
+      }
+      if (motionIds.length > 0) {
+        await supabase
+          .from('motion_tasks')
+          .update({
+            is_archived: true,
+            archived_at: nowIso,
+            archived_by: 'system',
+            archive_period: computeArchivePeriod(nowIso),
+            archive_reason: 'Monthly auto-archive of completed motion tasks',
+          })
+          .in('id', motionIds);
+      }
+
+      result = {
+        archivedTasks: taskIds,
+        archivedMotionTasks: motionIds,
+      };
+    } catch (err) {
+      console.warn('Turso autoArchiveCompletedTasks query warning:', err);
     }
   }
   invalidateStoreCache('tasks');
@@ -5406,15 +5420,16 @@ export async function getWeeklyIssues(year?: number, month?: number): Promise<We
       if (month) query = query.eq('month', month);
 
       const { data, error } = await query;
-      if (!error && Array.isArray(data) && data.length > 0) {
+      if (!error && Array.isArray(data)) {
         return data as WeeklyIssue[];
       }
     } catch (err) {
-      console.warn('Supabase getWeeklyIssues fallback to localStore:', err);
+      console.warn('Turso getWeeklyIssues query warning:', err);
     }
+    return [];
   }
 
-  return localStore.getWeeklyIssues(year, month);
+  return typeof localStore.getWeeklyIssues === 'function' ? localStore.getWeeklyIssues(year, month) : [];
 }
 
 export async function createWeeklyIssue(input: CreateWeeklyIssueInput, userId?: string): Promise<WeeklyIssue> {

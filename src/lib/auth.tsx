@@ -31,31 +31,77 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    try {
-      const storedUser = localStorage.getItem('cmoms_current_user');
-      const lastUserId = localStorage.getItem('cmoms_last_user_id');
-      if (storedUser) {
-        const parsed = safeJsonParse<User | null>(storedUser, null);
-        if (parsed && parsed.id && parsed.email) {
-          if (lastUserId && lastUserId !== parsed.id) {
-            clearPersistedFilterState();
+    let active = true;
+
+    const handleAuthExpired = () => {
+      if (!active) return;
+      clearPersistedFilterState();
+      localStorage.removeItem('cmoms_current_user');
+      localStorage.removeItem('cmoms_last_user_id');
+      setUser(null);
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('cmoms:auth-expired', handleAuthExpired);
+    }
+
+    const initSession = async () => {
+      try {
+        const storedUser = localStorage.getItem('cmoms_current_user');
+        const lastUserId = localStorage.getItem('cmoms_last_user_id');
+        if (storedUser) {
+          const parsed = safeJsonParse<User | null>(storedUser, null);
+          if (parsed && parsed.id && parsed.email) {
+            if (lastUserId && lastUserId !== parsed.id) {
+              clearPersistedFilterState();
+            }
+            localStorage.setItem('cmoms_last_user_id', parsed.id);
+            setUser(parsed);
+
+            // Verify server session cookie when running against Turso backend
+            if (process.env.NEXT_PUBLIC_TURSO_ENABLED === 'true') {
+              try {
+                const res = await fetch('/api/auth/login', { method: 'GET', cache: 'no-store' });
+                if (res.status === 401) {
+                  // Stale localStorage session without a valid server cmoms_session cookie
+                  if (active) {
+                    handleAuthExpired();
+                  }
+                } else if (res.ok) {
+                  const data = await res.json().catch(() => null);
+                  if (active && data?.authenticated && data?.user) {
+                    setUser(data.user as User);
+                    localStorage.setItem('cmoms_current_user', JSON.stringify(data.user));
+                  }
+                }
+              } catch {
+                // Keep cached localStorage user on transient network failure
+              }
+            }
+          } else {
+            handleAuthExpired();
           }
-          localStorage.setItem('cmoms_last_user_id', parsed.id);
-          setUser(parsed);
         } else {
           clearPersistedFilterState();
-          localStorage.removeItem('cmoms_current_user');
           localStorage.removeItem('cmoms_last_user_id');
         }
-      } else {
-        clearPersistedFilterState();
-        localStorage.removeItem('cmoms_last_user_id');
+      } catch {
+        // ignore
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
       }
-    } catch {
-      // ignore
-    } finally {
-      setIsLoading(false);
-    }
+    };
+
+    initSession();
+
+    return () => {
+      active = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('cmoms:auth-expired', handleAuthExpired);
+      }
+    };
   }, []);
 
   const login = useCallback(async (email: string, password: string): Promise<boolean> => {

@@ -173,6 +173,10 @@ export function createBrowserTursoExecutor(): TursoExecutor {
         body: JSON.stringify(payload),
       });
 
+      if (res.status === 401 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('cmoms:auth-expired'));
+      }
+
       const json = (await res.json().catch(() => null)) as DbQueryResponse | null;
       if (!json) {
         return { data: null, error: { message: `HTTP ${res.status} dari /api/db` } };

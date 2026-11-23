@@ -43,8 +43,19 @@ export default function LoginPage() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loggingInEmail, setLoggingInEmail] = useState<string | null>(null);
 
-  // Quick Access state
-  const [allAccounts, setAllAccounts] = useState<QuickAccount[]>([]);
+  // Quick Access state (initialized synchronously from SEED_USERS so demo accounts appear on frame 0)
+  const [allAccounts, setAllAccounts] = useState<QuickAccount[]>(() =>
+    SEED_USERS.map((u) => {
+      const prefix = u.email.split('@')[0];
+      return {
+        email: u.email,
+        pass: u.password_hash || `${prefix}123`,
+        name: u.full_name,
+        role_name: u.role_name,
+        initials: u.avatar_initials || getInitials(u.full_name),
+      };
+    })
+  );
   const [selectedRoleTab, setSelectedRoleTab] = useState<string>('ALL');
   const [searchAccountQuery, setSearchAccountQuery] = useState('');
 

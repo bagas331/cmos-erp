@@ -265,16 +265,7 @@ export function canUserRestoreTask(
   if ('status_motion' in task) {
     // MotionTask
     if (userRole === 'MOTION_PIC' && isSameUserId(task.motion_pic_id, userId)) return true;
-    let parentTask = (task as any).parentTask as CreativeTask | undefined;
-    if (!parentTask && task.task_id) {
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { getTasks } = require('./store');
-        parentTask = getTasks().find((t: any) => t.id === task.task_id);
-      } catch {
-        // ignore
-      }
-    }
+    const parentTask = (task as any).parentTask as CreativeTask | undefined;
     if (userRole === 'REQUESTER' && (isSameUserId(parentTask?.created_by, userId) || isSameUserId((task as any).created_by, userId))) return true;
     if (userRole === 'STRATEGIC_PIC' && (isSameUserId(parentTask?.strat_pic_id, userId) || (parentTask?.strat_pic_ids && parentTask.strat_pic_ids.some(id => isSameUserId(id, userId))))) return true;
     if (userRole === 'DESIGNER' && isSameUserId(parentTask?.design_pic_id, userId)) return true;
