@@ -64,7 +64,7 @@ import {
   TaskAttachment,
   AttachmentSection
 } from '@/lib/types';
-import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask } from '@/lib/archive-engine';
+import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask, hasApprovedTaskRolledOverToWeekly } from '@/lib/archive-engine';
 import { validateStageTransition } from '@/lib/pipeline-router';
 import { ModalPortal } from '@/components/modal-portal';
 import { useAuth } from '@/lib/auth';
@@ -1063,11 +1063,15 @@ function MotionPageContent() {
       const isWeekly = Boolean(col.isWeekly);
       const colTasks = filteredMotionTasks.filter(mt => {
         if (isWeekly) {
-          // Hanya untuk request yang telah di-approve
+          // Hanya untuk request yang telah di-approve dan sudah berganti minggu sejak di-approve
           if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
             return false;
           }
-          const dateStr = mt.due_date || mt.parentTask?.due_date || mt.approved_at || mt.updated_at || mt.created_at;
+          const approvalDateStr = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+          if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
+            return false;
+          }
+          const dateStr = mt.due_date || mt.parentTask?.due_date || mt.production_date || mt.period_end || mt.apply_date || mt.approved_at || mt.updated_at || mt.created_at;
           if (!dateStr) return col.status === 'W1';
           const d = new Date(dateStr);
           if (isNaN(d.getTime())) return col.status === 'W1';
@@ -1079,8 +1083,12 @@ function MotionPageContent() {
           return false;
         }
         if (col.status === 'APPROVED') {
-          // Once approved, motion card does not remain in Approved column; it lives in Weekly (W1-W4)
-          return false;
+          // Stay in Approved column during the week of approval; move to W1-W4 once the week changes
+          if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
+            return false;
+          }
+          const approvalDateStr = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+          return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
         }
         return mt.status_motion === col.status;
       });
@@ -1383,11 +1391,15 @@ function MotionPageContent() {
                     const isWeekly = Boolean(col.isWeekly);
                     const colTasks = filteredMotionTasks.filter(mt => {
                       if (isWeekly) {
-                        // Hanya untuk request yang telah di-approve
+                        // Hanya untuk request yang telah di-approve dan sudah berganti minggu sejak di-approve
                         if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
                           return false;
                         }
-                        const dateStr = mt.due_date || mt.parentTask?.due_date || mt.approved_at || mt.updated_at || mt.created_at;
+                        const approvalDateStr = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+                        if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
+                          return false;
+                        }
+                        const dateStr = mt.due_date || mt.parentTask?.due_date || mt.production_date || mt.period_end || mt.apply_date || mt.approved_at || mt.updated_at || mt.created_at;
                         if (!dateStr) return col.status === 'W1';
                         const d = new Date(dateStr);
                         if (isNaN(d.getTime())) return col.status === 'W1';
@@ -1399,8 +1411,12 @@ function MotionPageContent() {
                         return false;
                       }
                       if (col.status === 'APPROVED') {
-                        // Once approved, motion card does not remain in Approved column; it lives in Weekly (W1-W4)
-                        return false;
+                        // Stay in Approved column during the week of approval; move to W1-W4 once the week changes
+                        if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
+                          return false;
+                        }
+                        const approvalDateStr = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+                        return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
                       }
                       return mt.status_motion === col.status;
                     });

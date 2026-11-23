@@ -32,7 +32,7 @@ import { getDesignProductionTracking, formatFriendlyMinutes } from '@/lib/produc
 import { formatDisplayDate, formatDisplayDateTime, cn, sanitizeUrl, getWeekOfMonth, getISOWeekNumber, getWeekRangeLabel, extractErrorMessage, canUserDeleteTask } from '@/lib/utils';
 import { TaskWithRelations, CreateTaskInput, AssignTaskInput, DesignStatus, TaskSource, ReasonCategory, Client, ContentType, User as UserType, StratStatus, TaskComment, PipelineType, WeekPartitionKey, WeekPartitionInfo, TaskAttachment, AttachmentSection } from '@/lib/types';
 import { filterTasksByPipeline, isMockupTask, canForwardToMotion, canUserManagePipeline, validateStageTransition, determineTaskPipeline } from '@/lib/pipeline-router';
-import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask } from '@/lib/archive-engine';
+import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask, hasApprovedTaskRolledOverToWeekly } from '@/lib/archive-engine';
 import {
   Plus, Search, Filter, LayoutGrid, List, X, ChevronRight, ChevronDown, Trash2,
   User, Clock, Tag, Send, RotateCcw, CheckCircle2, Undo2, Play, Edit3,
@@ -843,6 +843,10 @@ function TasksPageContent() {
           if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
             return false;
           }
+          const approvalDateStr = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+          if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
+            return false;
+          }
           const dateStr = t.due_date || t.approved_at || t.updated_at || t.created_at;
           if (!dateStr) return col.status === 'W1';
           const d = new Date(dateStr);
@@ -856,8 +860,12 @@ function TasksPageContent() {
         }
         if (col.status === 'DESIGN_APPROVED') {
           if (activePipeline === 'GD_NON_MOCKUP') {
-            // Once approved in GD E-Commerce, card does not stay in Approve column; it lives in Weekly (W1-W4)
-            return false;
+            // Stay in Approve column during the week of approval; move to W1-W4 once the week changes
+            if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
+              return false;
+            }
+            const approvalDateStr = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+            return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
           }
           return (t.status_design === 'DESIGN_APPROVED' || (t.status_design === 'TASK_CLOSED' && Boolean(t.restored_at)))
             && !t.motion_task && t.motion_readiness !== 'READY_TO_ANIMATE';
@@ -1593,6 +1601,10 @@ function TasksPageContent() {
                     if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
                       return false;
                     }
+                    const approvalDateStr = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+                    if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
+                      return false;
+                    }
                     const dateStr = t.due_date || t.approved_at || t.updated_at || t.created_at;
                     if (!dateStr) return col.status === 'W1';
                     const d = new Date(dateStr);
@@ -1606,8 +1618,12 @@ function TasksPageContent() {
                   }
                   if (col.status === 'DESIGN_APPROVED') {
                     if (activePipeline === 'GD_NON_MOCKUP') {
-                      // Once approved in GD E-Commerce, card does not stay in Approve column; it lives in Weekly (W1-W4)
-                      return false;
+                      // Stay in Approve column during the week of approval; move to W1-W4 once the week changes
+                      if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
+                        return false;
+                      }
+                      const approvalDateStr = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+                      return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
                     }
                     return (t.status_design === 'DESIGN_APPROVED' || (t.status_design === 'TASK_CLOSED' && Boolean(t.restored_at)))
                       && !t.motion_task && t.motion_readiness !== 'READY_TO_ANIMATE';

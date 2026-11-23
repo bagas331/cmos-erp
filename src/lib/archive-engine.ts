@@ -141,6 +141,50 @@ export function isTaskOverdue(
   return due < ref;
 }
 
+/**
+ * Determines whether an approved task (in GD E-Commerce or Motion pipeline)
+ * has rolled over from the "Approve" / "Approved" column into its Weekly
+ * Partition column (W1 - W4).
+ *
+ * Business Rule:
+ * - While the calendar is still in the SAME week (W1/W2/W3/W4 of the same month & year)
+ *   as when the task was approved, it stays in the "Approve" / "Approved" column
+ *   (`returns false`).
+ * - Once the week changes to a different week (`returns true`), it disappears
+ *   from the "Approve" / "Approved" column and appears in the W1-W4 column
+ *   corresponding to its date.
+ */
+export function hasApprovedTaskRolledOverToWeekly(
+  approvalDateStr: string | null | undefined,
+  referenceDate?: Date
+): boolean {
+  if (!approvalDateStr) return false;
+  const appDate = new Date(approvalDateStr);
+  if (isNaN(appDate.getTime())) return false;
+
+  const ref = referenceDate || new Date();
+  const appYear = appDate.getFullYear();
+  const appMonth = appDate.getMonth() + 1;
+  const refYear = ref.getFullYear();
+  const refMonth = ref.getMonth() + 1;
+
+  if (appYear !== refYear || appMonth !== refMonth) {
+    return true;
+  }
+
+  const getWeekBucket = (day: number): WeekPartitionKey => {
+    if (day >= 1 && day <= 7) return 'W1';
+    if (day >= 8 && day <= 14) return 'W2';
+    if (day >= 15 && day <= 21) return 'W3';
+    return 'W4';
+  };
+
+  const appWeek = getWeekBucket(appDate.getDate());
+  const refWeek = getWeekBucket(ref.getDate());
+
+  return appWeek !== refWeek;
+}
+
 // ------------------------------------------------------------
 // 2. MONTHLY AUTO-ARCHIVE LOGIC
 // ------------------------------------------------------------

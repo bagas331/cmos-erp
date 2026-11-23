@@ -2610,6 +2610,10 @@ export async function updateTaskStatus(taskId: string, newStatus: DesignStatus, 
       updates.sla_working_days = workingDays;
       updates.operational_excellence = workingDays !== null ? evaluateOperationalExcellence(workingDays) : null;
     }
+  } else if (newStatus === 'DESIGN_APPROVED' || newStatus === 'TASK_CLOSED') {
+    updates.approved_at = currentTask?.approved_at || new Date().toISOString();
+  } else if (oldStatus === 'DESIGN_APPROVED' || oldStatus === 'TASK_CLOSED') {
+    updates.approved_at = null;
   }
 
   let updateErr;
@@ -4719,6 +4723,8 @@ export async function updateMotionStatus(motionTaskId: string, status: MotionSta
   };
   if ((status === 'APPROVED' || status === 'COMPLETED') && !currentMotion?.approved_at) {
     updatePayload.approved_at = new Date().toISOString();
+  } else if (status !== 'APPROVED' && status !== 'COMPLETED') {
+    updatePayload.approved_at = null;
   }
 
   let updateErr: any = null;
