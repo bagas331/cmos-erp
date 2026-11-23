@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, Fragment } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   getAllTasksWithRelations, getUsers, getClients, getContentTypes, getHolidays,
@@ -40,7 +40,116 @@ import {
   ShieldCheck, Sliders, Check
 } from 'lucide-react';
 
-type AnalyticsTab = 'OVERVIEW' | 'OCCUPANCY' | 'REQ_OUTPUT' | 'SLA' | 'DISTRIBUTION';
+type AnalyticsTab = 'OVERVIEW' | 'SOP_GUIDE' | 'OCCUPANCY' | 'REQ_OUTPUT' | 'SLA' | 'DISTRIBUTION';
+
+const SOP_DIFFICULTY_MATRIX = [
+  {
+    difficulty: 'High',
+    key: 'HIGH' as DesignDifficulty,
+    points: 4.5,
+    revisionPoints: 2.25,
+    finalPoints: 6.75,
+    simPoint: 3,
+    durationRange: '3.5 – 4 Jam',
+    maxPerDayStaff: '2 Menu / Hari',
+    maxPerDayIntern: '1 Menu / Hari',
+    badgeClass: 'bg-rose-500/15 text-rose-400 border-rose-500/30',
+  },
+  {
+    difficulty: 'Mid',
+    key: 'MEDIUM' as DesignDifficulty,
+    points: 3.5,
+    revisionPoints: 1.75,
+    finalPoints: 5.25,
+    simPoint: 2,
+    durationRange: '2 – 2.5 Jam',
+    maxPerDayStaff: '3 Menu / Hari',
+    maxPerDayIntern: '2 Menu / Hari',
+    badgeClass: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+  },
+  {
+    difficulty: 'Low',
+    key: 'LOW' as DesignDifficulty,
+    points: 2.5,
+    revisionPoints: 1.25,
+    finalPoints: 3.75,
+    simPoint: 1,
+    durationRange: '45 – 60 Menit',
+    maxPerDayStaff: '4 – 5 Menu / Hari',
+    maxPerDayIntern: '3 – 4 Menu / Hari',
+    badgeClass: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+  },
+];
+
+const SOP_DAILY_SIMULATION_ROWS: Array<Array<{ label: string; point: number } | null>> = [
+  [
+    { label: 'High', point: 3 },
+    { label: 'High', point: 3 },
+    { label: 'High', point: 3 },
+    { label: 'Mid', point: 2 },
+    { label: 'Mid', point: 2 },
+    { label: 'Mid', point: 2 },
+  ],
+  [
+    { label: 'High', point: 3 },
+    { label: 'Med', point: 2 },
+    { label: 'Low', point: 1 },
+    { label: 'Mid', point: 2 },
+    { label: 'Mid', point: 2 },
+    { label: 'Low', point: 1 },
+  ],
+  [
+    null,
+    { label: 'Low', point: 1 },
+    { label: 'Low', point: 1 },
+    { label: 'Mid', point: 2 },
+    { label: 'Low', point: 1 },
+    { label: 'Low', point: 1 },
+  ],
+  [
+    null,
+    null,
+    { label: 'Low', point: 1 },
+    null,
+    { label: 'Low', point: 1 },
+    { label: 'Low', point: 1 },
+  ],
+  [
+    null,
+    null,
+    null,
+    null,
+    null,
+    { label: 'Low', point: 1 },
+  ],
+];
+
+const SOP_CREATIVE_PROCESS_FLOW = [
+  {
+    stage: '1. Ide & Konsep (Strategic)',
+    pic: 'Strategic PIC',
+    activities: 'Riset brand & kompetitor, visual hook, struktur konsep, pembuatan Google Slides Deck',
+    durationByLevel: 'Low: 1 Jam • Mid: 2 Jam • High: 3 – 4 Jam',
+    dailyMax: '2 – 4 Deck Konsep / Hari',
+    color: 'border-purple-500/30 bg-purple-500/10 text-purple-300',
+  },
+  {
+    stage: '2. Produksi Desain (Graphic Design)',
+    pic: 'Graphic Designer (GD)',
+    activities: 'Layouting key visual, retouching produk, tipografi, mockup set / banner e-commerce',
+    durationByLevel: 'Low: 45–60 Menit (2.5 pt) • Mid: 2–2.5 Jam (3.5 pt) • High: 3.5–4 Jam (4.5 pt)',
+    dailyMax: '2 High / 3 Mid / 5 Low per Hari (Target Simulasi 6 Point)',
+    color: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
+  },
+  {
+    stage: '3. Animasi & Render (Motion Graphic)',
+    pic: 'Motion Graphic PIC',
+    activities: 'Pemecahan layer asset GD, keyframe animation, transisi, efek visual, final video render',
+    durationByLevel: 'Simple: 1–1.5 Jam (2 pt) • Medium: 2–3 Jam (3 pt) • Advanced: 3.5–4.5 Jam (4 pt) • Period: 5–6 Jam (5 pt)',
+    dailyMax: '2 – 3 Video Render / Hari',
+    color: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+  },
+];
 
 export default function CapacityPage() {
   const { user } = useAuth();
@@ -313,7 +422,357 @@ export default function CapacityPage() {
     }
   };
 
-  const isLeaderOrAdmin = ['ADMIN', 'TEAM_LEAD'].includes(user?.role_name || '');
+  const isLeaderOrAdmin = ['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(user?.role_name || '');
+  const [manpowerViewMode, setManpowerViewMode] = useState<'SOP_CORE' | 'ALL_GD'>('SOP_CORE');
+
+  const manpowerRows = useMemo(() => {
+    if (manpowerViewMode === 'SOP_CORE') {
+      return [
+        { id: 'sop-alfie', name: 'Alfie', status: 'Leader', daily: 7, weekly: 35, monthly: 140 },
+        { id: 'sop-yusuf', name: 'Yusuf', status: 'Staff', daily: 7, weekly: 35, monthly: 140 },
+        { id: 'sop-nadya', name: 'Nadya', status: 'Internship', daily: 5, weekly: 25, monthly: 100 },
+      ];
+    }
+    const gdUsers = users.filter(u => ['DESIGNER', 'TEAM_LEAD'].includes(u.role_name));
+    return gdUsers.map(u => {
+      const daily = u.daily_capacity_points || 7;
+      const isLeader = u.full_name.toLowerCase().includes('alfie') || u.role_name === 'TEAM_LEAD';
+      const status = isLeader ? 'Leader' : daily <= 5 ? 'Internship' : 'Staff';
+      return {
+        id: u.id,
+        name: u.full_name,
+        status,
+        daily,
+        weekly: daily * 5,
+        monthly: daily * 20,
+      };
+    });
+  }, [manpowerViewMode, users]);
+
+  const manpowerTotals = useMemo(() => {
+    return manpowerRows.reduce(
+      (acc, r) => ({
+        daily: acc.daily + r.daily,
+        weekly: acc.weekly + r.weekly,
+        monthly: acc.monthly + r.monthly,
+      }),
+      { daily: 0, weekly: 0, monthly: 0 }
+    );
+  }, [manpowerRows]);
+
+  const renderSopCapacityAndSimulationSection = () => (
+    <div className="space-y-5">
+      {/* TOP GRID: MANPOWER CAPACITY BY POINTS & DIFFICULTY REVISION MATRIX */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        {/* 1. Manpower Capacity by Points */}
+        <div className="xl:col-span-7 card-static overflow-hidden rounded-2xl border border-[var(--border-primary)] flex flex-col justify-between">
+          <div>
+            <div className="p-3.5 border-b border-[var(--border-secondary)] flex flex-wrap items-center justify-between gap-2 bg-[#0b2e59]/40">
+              <div>
+                <h3 className="font-bold text-sm text-[var(--text-primary)] flex items-center gap-2">
+                  <Users className="w-4 h-4 text-amber-400" />
+                  Manpower Capacity by Points
+                </h3>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Standar kapasitas poin desain harian, mingguan (5 hari kerja), dan bulanan (20 hari kerja)
+                </p>
+              </div>
+              <div className="inline-flex rounded-lg p-0.5 bg-[var(--bg-tertiary)] border border-[var(--border-secondary)] text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setManpowerViewMode('SOP_CORE')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-all cursor-pointer ${
+                    manpowerViewMode === 'SOP_CORE'
+                      ? 'bg-[var(--accent-blue)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  SOP Benchmark (19/95/380)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManpowerViewMode('ALL_GD')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-all cursor-pointer ${
+                    manpowerViewMode === 'ALL_GD'
+                      ? 'bg-[var(--accent-blue)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  All Active GD ({users.filter(u => ['DESIGNER', 'TEAM_LEAD'].includes(u.role_name)).length})
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="table w-full text-xs">
+                <thead>
+                  <tr className="bg-[#0b2e59]/60 text-white uppercase text-[11px] tracking-wider">
+                    <th className="p-3 text-center font-bold">Team Member</th>
+                    <th className="p-3 text-center font-bold">Status</th>
+                    <th className="p-3 text-center font-bold">Daily</th>
+                    <th className="p-3 text-center font-bold">Weekly</th>
+                    <th className="p-3 text-center font-bold">Monthly</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-secondary)]">
+                  {manpowerRows.map(row => (
+                    <tr key={row.id} className="hover:bg-[var(--bg-tertiary)] transition-colors">
+                      <td className="p-2.5 text-center font-bold text-[var(--text-primary)]">{row.name}</td>
+                      <td className="p-2.5 text-center">
+                        <span
+                          className={`badge text-[10px] font-bold px-2.5 py-0.5 ${
+                            row.status === 'Leader'
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                              : row.status === 'Staff'
+                              ? 'bg-blue-500/20 text-blue-300 border-blue-500/30'
+                              : 'bg-purple-500/20 text-purple-300 border-purple-500/30'
+                          }`}
+                        >
+                          {row.status}
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-center font-mono font-bold text-amber-300">{row.daily}</td>
+                      <td className="p-2.5 text-center font-mono font-semibold text-[var(--text-primary)]">{row.weekly}</td>
+                      <td className="p-2.5 text-center font-mono font-bold text-[var(--accent-blue)]">{row.monthly}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-emerald-500/20 text-emerald-300 font-bold border-t-2 border-emerald-500/40">
+                    <td colSpan={2} className="p-3 text-center uppercase tracking-wide text-xs">
+                      Total Design by Capacity per Person
+                    </td>
+                    <td className="p-3 text-center font-mono text-sm">{manpowerTotals.daily}</td>
+                    <td className="p-3 text-center font-mono text-sm">{manpowerTotals.weekly}</td>
+                    <td className="p-3 text-center font-mono text-sm">{manpowerTotals.monthly}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        {/* 2. Difficulty, Revision Points & Final Points */}
+        <div className="xl:col-span-5 card-static overflow-hidden rounded-2xl border border-[var(--border-primary)] flex flex-col justify-between">
+          <div>
+            <div className="p-3.5 border-b border-[var(--border-secondary)] bg-[#0b2e59]/40">
+              <h3 className="font-bold text-sm text-[var(--text-primary)] flex items-center gap-2">
+                <Target className="w-4 h-4 text-[var(--accent-blue)]" />
+                Difficulty, Revision Points & Final Points
+              </h3>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Bobot poin dasar per tingkat kesulitan, tambahan poin revisi (+50%), dan durasi kerja
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="table w-full text-xs">
+                <thead>
+                  <tr className="bg-[#0b2e59]/60 text-white uppercase text-[11px] tracking-wider">
+                    <th className="p-3 text-center font-bold">Difficulty</th>
+                    <th className="p-3 text-center font-bold">Points</th>
+                    <th className="p-3 text-center font-bold">Revision Points</th>
+                    <th className="p-3 text-center font-bold">Final Points</th>
+                    <th className="p-3 text-center font-bold">Durasi Kerja</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-secondary)]">
+                  {SOP_DIFFICULTY_MATRIX.map(item => (
+                    <tr key={item.difficulty} className="hover:bg-[var(--bg-tertiary)] transition-colors">
+                      <td className="p-3 text-center">
+                        <span className={`badge text-[11px] font-bold px-2.5 py-0.5 ${item.badgeClass}`}>
+                          {item.difficulty}
+                        </span>
+                      </td>
+                      <td className="p-3 text-center font-mono font-bold text-[var(--text-primary)]">
+                        {String(item.points).replace('.', ',')}
+                      </td>
+                      <td className="p-3 text-center font-mono font-semibold text-amber-400">
+                        {String(item.revisionPoints).replace('.', ',')}
+                      </td>
+                      <td className="p-3 text-center font-mono font-bold text-emerald-400">
+                        {String(item.finalPoints).replace('.', ',')}
+                      </td>
+                      <td className="p-3 text-center text-[11px] text-[var(--text-secondary)]">
+                        {item.durationRange}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="p-3 bg-[var(--bg-tertiary)]/60 border-t border-[var(--border-secondary)] text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2">
+            <span><strong>Revision Points:</strong> 50% × Base Points</span>
+            <span><strong>Final Points:</strong> Base Points + Revision Points</span>
+          </div>
+        </div>
+      </div>
+
+      {/* DAILY SIMULATION TABLE (SCHEME 1 - SCHEME 6) */}
+      <div className="card-static overflow-hidden rounded-2xl border border-[var(--border-primary)]">
+        <div className="p-3.5 border-b border-[var(--border-secondary)] bg-[#0b2e59]/40 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-sm text-[var(--text-primary)] flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-emerald-400" />
+              Daily Simulation (Kuota Maksimal Harian per Personel — Target 6 Point)
+            </h3>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Simulasi kombinasi beban kerja harian (Scheme 1 s/d Scheme 6) dengan bobot simulasi: High = 3 pt, Mid/Med = 2 pt, Low = 1 pt
+            </p>
+          </div>
+          <span className="badge text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border-emerald-500/30">
+            Max Handle: 2–5 Task / Hari (Total 6 Point)
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="table w-full text-xs border-collapse">
+            <thead>
+              <tr className="bg-[#0b2e59]/60 text-white uppercase text-[11px] tracking-wider">
+                {[1, 2, 3, 4, 5, 6].map(num => (
+                  <Fragment key={num}>
+                    <th className="p-2.5 text-center font-bold border-r border-[var(--border-secondary)]">
+                      Scheme {num}
+                    </th>
+                    <th className="p-2.5 text-center font-bold border-r border-[var(--border-primary)]">
+                      Point
+                    </th>
+                  </Fragment>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-secondary)]">
+              {SOP_DAILY_SIMULATION_ROWS.map((row, rIdx) => (
+                <tr key={rIdx} className="hover:bg-[var(--bg-tertiary)]/50">
+                  {row.map((cell, cIdx) => (
+                    <Fragment key={cIdx}>
+                      <td className="p-2 text-center font-semibold border-r border-[var(--border-secondary)]">
+                        {cell ? (
+                          <span
+                            className={`badge text-[10px] font-bold px-2 py-0.5 ${
+                              cell.label === 'High'
+                                ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                                : cell.label === 'Mid' || cell.label === 'Med'
+                                ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                                : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                            }`}
+                          >
+                            {cell.label}
+                          </span>
+                        ) : (
+                          <span className="text-[var(--text-muted)] opacity-30">—</span>
+                        )}
+                      </td>
+                      <td className="p-2 text-center font-mono font-bold text-[var(--text-primary)] border-r border-[var(--border-primary)]">
+                        {cell ? cell.point : ''}
+                      </td>
+                    </Fragment>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="bg-emerald-500/20 text-emerald-300 font-bold border-t-2 border-emerald-500/40">
+                {[1, 2, 3, 4, 5, 6].map(num => (
+                  <Fragment key={num}>
+                    <td className="p-2.5 text-center border-r border-emerald-500/30">Total</td>
+                    <td className="p-2.5 text-center font-mono text-sm border-r border-emerald-500/40">6</td>
+                  </Fragment>
+                ))}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+
+      {/* MENU JUALAN (CONTENT CATALOG DURATIONS) & CREATIVE PROCESS BREAKDOWN (IDE -> DESAIN -> MOTION) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        {/* Menu Jualan & Durasi Kerja per Menu */}
+        <div className="xl:col-span-7 card-static overflow-hidden rounded-2xl border border-[var(--border-primary)]">
+          <div className="p-3.5 border-b border-[var(--border-secondary)] bg-[var(--bg-secondary)]">
+            <h3 className="font-bold text-sm text-[var(--text-primary)] flex items-center gap-2">
+              <FileType className="w-4 h-4 text-[var(--accent-blue)]" />
+              Katalog Menu Kreatif, Durasi Kerja per Menu & Max Handle Harian
+            </h3>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Pemetaan menu output kreatif terhadap tingkat kesulitan (Difficulties), estimasi durasi, dan batas maksimal pengerjaan per hari
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="table w-full text-xs">
+              <thead>
+                <tr className="bg-[var(--bg-tertiary)] text-[var(--text-muted)] uppercase text-[11px] tracking-wider">
+                  <th className="p-2.5 text-left">Menu / Content Type</th>
+                  <th className="p-2.5 text-center">Difficulty</th>
+                  <th className="p-2.5 text-center">Points (Rev / Final)</th>
+                  <th className="p-2.5 text-center">Durasi Kerja</th>
+                  <th className="p-2.5 text-center">Max / Hari (Staff)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-secondary)]">
+                {contentTypes.map(ct => {
+                  const diffKey = (ct.default_difficulty || 'MEDIUM') as DesignDifficulty;
+                  const meta = SOP_DIFFICULTY_MATRIX.find(m => m.key === diffKey) || SOP_DIFFICULTY_MATRIX[1];
+                  return (
+                    <tr key={ct.id} className="hover:bg-[var(--bg-tertiary)]">
+                      <td className="p-2.5 font-semibold text-[var(--text-primary)]">{ct.name}</td>
+                      <td className="p-2.5 text-center">
+                        <span className={`badge text-[10px] font-bold px-2 py-0.5 ${meta.badgeClass}`}>
+                          {meta.difficulty}
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-center font-mono">
+                        <span className="font-bold text-[var(--text-primary)]">{String(meta.points).replace('.', ',')}</span>
+                        <span className="text-[var(--text-muted)]"> (+{String(meta.revisionPoints).replace('.', ',')} = </span>
+                        <span className="font-bold text-emerald-400">{String(meta.finalPoints).replace('.', ',')}</span>
+                        <span className="text-[var(--text-muted)]">)</span>
+                      </td>
+                      <td className="p-2.5 text-center text-[var(--text-secondary)]">{meta.durationRange}</td>
+                      <td className="p-2.5 text-center font-semibold text-[var(--accent-blue)]">{meta.maxPerDayStaff}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Creative Process Breakdown: Ide -> Desain -> Motion */}
+        <div className="xl:col-span-5 card-static p-4 rounded-2xl border border-[var(--border-primary)] space-y-3.5">
+          <div>
+            <h3 className="font-bold text-sm text-[var(--text-primary)] flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-purple-400" />
+              Alur Creative Process: Ide → Desain → Motion (Pecah ke Durasi)
+            </h3>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Standar pembagian waktu produksi lintas pipeline dari konsep hingga animasi
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            {SOP_CREATIVE_PROCESS_FLOW.map((step, idx) => (
+              <div
+                key={idx}
+                className={`p-3.5 rounded-xl border space-y-1.5 ${step.color}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-xs text-[var(--text-primary)]">{step.stage}</span>
+                  <span className="badge text-[10px] bg-[var(--bg-secondary)] text-[var(--text-secondary)] border border-[var(--border-secondary)]">
+                    {step.pic}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">{step.activities}</p>
+                <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] border-t border-white/10">
+                  <span><strong>Durasi:</strong> {step.durationByLevel}</span>
+                  <span className="font-semibold text-emerald-300">Max: {step.dailyMax}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6 pb-12">
@@ -523,6 +982,7 @@ export default function CapacityPage() {
       <div className="flex items-center gap-1.5 border-b border-[var(--border-primary)] overflow-x-auto no-scrollbar pb-px">
         {[
           { id: 'OVERVIEW', label: 'Executive Summary', icon: LayoutDashboardIcon },
+          { id: 'SOP_GUIDE', label: 'SOP Capacity & Daily Simulation', icon: Target },
           { id: 'OCCUPANCY', label: '1. Team Occupancy', icon: Users },
           { id: 'REQ_OUTPUT', label: '2. Request vs Output', icon: Layers },
           { id: 'SLA', label: '3. SLA Performance', icon: Award },
@@ -710,12 +1170,20 @@ export default function CapacityPage() {
               </div>
             </div>
           </div>
+
+          {/* SOP MANPOWER CAPACITY, DIFFICULTY POINTS & DAILY SIMULATION */}
+          {renderSopCapacityAndSimulationSection()}
         </div>
       )}
+
+      {/* TAB SOP: SOP CAPACITY & DAILY SIMULATION */}
+      {activeTab === 'SOP_GUIDE' && renderSopCapacityAndSimulationSection()}
 
       {/* TAB 1: TEAM OCCUPANCY */}
       {activeTab === 'OCCUPANCY' && (
         <div className="space-y-6">
+          {/* SOP MANPOWER CAPACITY & DAILY SIMULATION REFERENCE */}
+          {renderSopCapacityAndSimulationSection()}
           {/* Header & Capacity Benchmarks Info */}
           <div className="p-4 rounded-2xl border border-[var(--border-primary)] flex flex-col md:flex-row md:items-center justify-between gap-4" style={{ background: 'var(--bg-secondary)' }}>
             <div>
