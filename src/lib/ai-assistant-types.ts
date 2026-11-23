@@ -40,6 +40,8 @@ export interface AiStatusData {
   configured: boolean;
   model: string;
   provider: 'gemini';
+  authError?: boolean;
+  errorMessage?: string;
 }
 
 export interface AiChatResponseData {

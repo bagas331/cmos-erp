@@ -158,6 +158,15 @@ export default function AiAssistantPage() {
         headers: buildAuthHeaders(),
       });
       const json = await res.json().catch(() => null);
+      if (res.status === 401) {
+        return {
+          configured: false,
+          model: 'gemini-3.1-flash-lite',
+          provider: 'gemini',
+          authError: true,
+          errorMessage: json?.message || 'Sesi login Anda tidak valid atau sudah kedaluwarsa. Silakan logout lalu login kembali.',
+        };
+      }
       if (res.ok && json?.success && json.data) {
         return json.data as AiStatusData;
       }
@@ -711,7 +720,7 @@ export default function AiAssistantPage() {
           </div>
         </header>
 
-        {/* Unconfigured Gemini API Setup Notice */}
+        {/* Unconfigured Gemini API or Expired Session Notice */}
         {!loadingStatus && status && !status.configured && (
           <div
             className="ai-warning-banner"
@@ -723,24 +732,33 @@ export default function AiAssistantPage() {
           >
             <div className="flex items-start gap-2.5 min-w-0 flex-1">
               <KeyRound className="w-4 h-4 flex-shrink-0" style={{ marginTop: '2px' }} />
-              <div className="text-[12px] leading-snug">
-                <span className="font-semibold">GEMINI_API_KEY belum terkonfigurasi.</span>{' '}
-                Tambahkan{' '}
-                <code className="ai-inline-code">GEMINI_API_KEY=...</code> (gratis via Google AI Studio) ke file{' '}
-                <code className="ai-inline-code">.env.local</code> lalu restart server agar AI dapat menjawab dari database.
-              </div>
+              {status.authError ? (
+                <div className="text-[12px] leading-snug">
+                  <span className="font-semibold">Sesi login tidak valid atau kedaluwarsa.</span>{' '}
+                  {status.errorMessage || 'Silakan Logout lalu Login kembali untuk menyegarkan sesi Anda.'}
+                </div>
+              ) : (
+                <div className="text-[12px] leading-snug">
+                  <span className="font-semibold">GEMINI_API_KEY belum terkonfigurasi.</span>{' '}
+                  Tambahkan{' '}
+                  <code className="ai-inline-code">GEMINI_API_KEY=...</code> (gratis via Google AI Studio) ke file{' '}
+                  <code className="ai-inline-code">.env.local</code> lalu restart server agar AI dapat menjawab dari database.
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
-              <a
-                href="https://aistudio.google.com/apikey"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11.5px] font-semibold underline"
-                style={{ color: 'var(--sem-warning-text)' }}
-              >
-                <span>Ambil API Key</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
+              {!status.authError && (
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11.5px] font-semibold underline"
+                  style={{ color: 'var(--sem-warning-text)' }}
+                >
+                  <span>Ambil API Key</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={checkAiStatus}
