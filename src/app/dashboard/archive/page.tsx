@@ -276,10 +276,16 @@ function ArchivePageContent() {
     const years = new Set<string>();
     unifiedArchivedList.forEach(item => {
       if (item.completedAt) {
-        years.add(new Date(item.completedAt).getFullYear().toString());
+        const y = new Date(item.completedAt).getFullYear();
+        if (!isNaN(y) && y >= 2000 && y <= 2100) {
+          years.add(String(y));
+        }
       }
       if (item.archivePeriod) {
-        years.add(item.archivePeriod.split('-')[0]);
+        const periodYear = item.archivePeriod.split('-')[0];
+        if (/^\d{4}$/.test(periodYear)) {
+          years.add(periodYear);
+        }
       }
     });
     years.add(new Date().getFullYear().toString());

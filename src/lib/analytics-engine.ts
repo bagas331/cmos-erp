@@ -142,8 +142,8 @@ export function filterTasksByGlobalFilter(
   filter: GlobalAnalyticsFilter
 ): TaskWithRelations[] {
   return tasks.filter(t => {
-    // Exclude archived tasks unless explicitly included
-    if (filter.excludeArchived !== false && isTaskArchived(t)) return false;
+    // Exclude non-completed archived tasks unless explicitly included
+    if (filter.excludeArchived !== false && isTaskArchived(t) && !isTaskDone(t)) return false;
 
     const dStr = t.req_date || t.created_at || '';
     if (dStr) {
@@ -186,9 +186,9 @@ export function calculateTeamOccupancy(
   const eligibleDesigners = users.filter(u => ['DESIGNER', 'TEAM_LEAD'].includes(u.role_name));
 
   return eligibleDesigners.map(user => {
-    // Only non-cancelled, non-postponed tasks contribute to workload/occupancy
+    // Only non-cancelled, non-postponed tasks (and completed tasks even if archived) contribute to workload/occupancy
     const userTasks = tasks.filter(
-      t => t.design_pic_id === user.id && !isTaskArchived(t) && !isTaskPostponedOrCancelled(t)
+      t => t.design_pic_id === user.id && (!isTaskArchived(t) || isTaskDone(t)) && !isTaskPostponedOrCancelled(t)
     );
 
     let highCount = 0;

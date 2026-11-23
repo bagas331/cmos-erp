@@ -12,11 +12,11 @@ export interface SessionPayload {
 const isProduction = process.env.NODE_ENV === 'production';
 
 function getSessionSecret(): string {
-  const secret = process.env.SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const secret = process.env.SESSION_SECRET || process.env.TURSO_AUTH_TOKEN;
   if (!secret) {
     if (isProduction) {
       throw new Error(
-        'CRITICAL SECURITY ERROR: SESSION_SECRET or SUPABASE_SERVICE_ROLE_KEY environment variable is mandatory in production.'
+        'CRITICAL SECURITY ERROR: SESSION_SECRET or TURSO_AUTH_TOKEN environment variable is mandatory in production.'
       );
     }
     return 'cmoms-internal-erp-hmac-sha256-auth-secret-key-2026';

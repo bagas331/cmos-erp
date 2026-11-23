@@ -588,6 +588,7 @@ export function calculateTeamProductivity(
   if (week === 'LAST_7_DAYS') {
     const allDates: number[] = [];
     tasks.forEach((t) => {
+      if (isTaskPostponedOrCancelled(t)) return;
       const d = t.approved_at || t.submission_date || t.req_date || t.created_at;
       if (d) {
         const ms = new Date(d).getTime();
@@ -595,6 +596,7 @@ export function calculateTeamProductivity(
       }
     });
     motionTasks.forEach((m) => {
+      if (isMotionPostponedOrCancelled(m)) return;
       const d = m.approved_at || m.apply_date || m.created_at;
       if (d) {
         const ms = new Date(d).getTime();
@@ -602,7 +604,7 @@ export function calculateTeamProductivity(
       }
     });
     if (allDates.length > 0) {
-      latestTimestampMs = Math.max(...allDates, Date.now());
+      latestTimestampMs = Math.max(...allDates);
     }
   }
 
@@ -610,11 +612,12 @@ export function calculateTeamProductivity(
   const gdRecords: ProductivityTaskRecord[] = [];
   if (teamType === 'ALL' || teamType === 'GD') {
     tasks.forEach((t) => {
-      if (isTaskArchived(t) || isTaskPostponedOrCancelled(t)) return;
+      if (isTaskPostponedOrCancelled(t)) return;
+      const isCompleted = isTaskDone(t);
+      if (!isCompleted && isTaskArchived(t)) return;
       if (t.pipeline_type === 'STRATEGIC' && !t.design_pic_id) return;
       if (!t.design_pic_id) return;
 
-      const isCompleted = isTaskDone(t);
       const dateToCheck = isCompleted
         ? t.approved_at || t.submission_date || t.req_date || t.created_at
         : t.req_date || t.created_at;
@@ -628,10 +631,11 @@ export function calculateTeamProductivity(
   const motionRecords: ProductivityTaskRecord[] = [];
   if (teamType === 'ALL' || teamType === 'MOTION') {
     motionTasks.forEach((m) => {
-      if (isMotionArchived(m) || isMotionPostponedOrCancelled(m)) return;
+      if (isMotionPostponedOrCancelled(m)) return;
+      const isCompleted = isMotionDone(m);
+      if (!isCompleted && isMotionArchived(m)) return;
       if (!m.motion_pic_id) return;
 
-      const isCompleted = isMotionDone(m);
       const dateToCheck = isCompleted
         ? m.approved_at || m.apply_date || m.created_at
         : m.apply_date || m.created_at;

@@ -282,7 +282,7 @@ export function TaskChatSection({
 
     // 1. Supabase Realtime Subscription
     let channel: any = null;
-    if (supabase) {
+    if (supabase && typeof supabase.channel === 'function') {
       channel = supabase
         .channel(`chat_room_${taskId}`)
         .on(
@@ -317,8 +317,8 @@ export function TaskChatSection({
             table: 'task_comments',
             filter: `task_id=eq.${taskId}`,
           },
-          (payload) => {
-            const deletedId = (payload.old as any)?.id;
+          (payload: { old?: Record<string, unknown> }) => {
+            const deletedId = payload?.old?.id as string | undefined;
             if (deletedId) {
               setComments(prev => prev.filter(c => c.id !== deletedId));
             }

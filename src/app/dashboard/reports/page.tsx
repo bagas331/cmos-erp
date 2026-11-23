@@ -136,7 +136,7 @@ export default function ReportsPage() {
   // Filter tasks based on global Month, Year, and Week filter
   const dateFilteredTasks = useMemo(() => {
     return tasks.filter(t => {
-      if (isTaskArchived(t)) return false;
+      if (isTaskArchived(t) && !isTaskDone(t)) return false;
       const dStr = t.req_date || t.created_at || '';
       if (!dStr) return true;
       const yearStr = dStr.substring(0, 4);
@@ -150,7 +150,7 @@ export default function ReportsPage() {
 
   const dateFilteredMotionTasks = useMemo(() => {
     return motionTasks.filter(mt => {
-      if (isMotionArchived(mt)) return false;
+      if (isMotionArchived(mt) && !isMotionDone(mt)) return false;
       const dStr = mt.created_at || '';
       if (!dStr) return true;
       const yearStr = dStr.substring(0, 4);

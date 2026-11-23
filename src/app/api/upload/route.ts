@@ -5,8 +5,11 @@ import crypto from 'crypto';
 import { resolveAuthenticatedUser } from '@/lib/server-auth';
 import { verifyImageBufferServerSide, MAX_SECTION_IMAGES } from '@/lib/image-upload-utils';
 import { TaskAttachment, AttachmentSection } from '@/lib/types';
-import { supabase, supabaseAdmin, isSupabaseConfigured } from '@/lib/supabase';
 import { getTasks, getMotionTasks, getTaskAttachments } from '@/lib/store';
+import {
+  getTasks as getDbTasks,
+  getMotionTasks as getDbMotionTasks,
+} from '@/lib/supabase-store';
 
 // Ensure public upload directory exists (used in local development)
 const UPLOAD_SUBDIR = path.join('uploads', 'tasks');
@@ -107,50 +110,19 @@ export async function POST(req: Request) {
       const destinationPath = path.join(UPLOAD_FULL_DIR, safeFileName);
 
       let publicUrl = '';
-      let storageUploaded = false;
 
-      // 3. Primary Storage: Supabase Storage Bucket (Persistent across serverless deploys & multi-instance)
-      const storageClient = supabaseAdmin || supabase;
-      if (storageClient) {
-        try {
-          const { data: uploadData, error: sbError } = await storageClient.storage
-            .from('task-attachments')
-            .upload(`${section}/${safeFileName}`, buffer, {
-              contentType: verification.mimeType,
-              upsert: true
-            });
-
-          if (!sbError && uploadData?.path) {
-            const { data: pubData } = storageClient.storage
-              .from('task-attachments')
-              .getPublicUrl(uploadData.path);
-            if (pubData?.publicUrl) {
-              publicUrl = pubData.publicUrl;
-              storageUploaded = true;
-            }
-          } else if (sbError) {
-            console.warn('[Upload] Supabase storage upload failed:', sbError.message);
-          }
-        } catch (sbErr) {
-          console.warn('[Upload] Supabase storage upload exception:', sbErr);
-        }
-      }
-
-      // 4. Fallback / Local Development: Save to local public disk if possible
+      // Save to local public disk if possible
       const localSaved = trySaveToLocalDisk(destinationPath, buffer);
-      if (!storageUploaded) {
-        if (localSaved) {
-          publicUrl = `/${UPLOAD_SUBDIR.replace(/\\/g, '/')}/${safeFileName}`;
-        } else {
-          // If neither Supabase storage nor local disk succeeded (e.g. Vercel without storage configured)
-          return NextResponse.json(
-            {
-              success: false,
-              message: 'Gagal menyimpan file: Penyimpanan cloud Supabase tidak dapat diakses dan filesystem serverless bersifat read-only.'
-            },
-            { status: 500 }
-          );
-        }
+      if (localSaved) {
+        publicUrl = `/${UPLOAD_SUBDIR.replace(/\\/g, '/')}/${safeFileName}`;
+      } else {
+        return NextResponse.json(
+          {
+            success: false,
+            message: 'Gagal menyimpan file: filesystem serverless bersifat read-only.'
+          },
+          { status: 500 }
+        );
       }
 
       const attachment: TaskAttachment = {
@@ -223,9 +195,13 @@ export async function DELETE(req: Request) {
     // Security check: Authorization & IDOR Protection
     const isAdminOrLead = ['ADMIN', 'TEAM_LEAD'].includes(user.role_name);
     if (!isAdminOrLead) {
-      // Find if attachment belongs to an existing task in store
-      const allTasks = getTasks();
-      const allMotion = getMotionTasks();
+      // Find if attachment belongs to an existing task in store or DB
+      const [dbTasks, dbMotion] = await Promise.all([
+        getDbTasks().catch(() => []),
+        getDbMotionTasks().catch(() => []),
+      ]);
+      const allTasks = dbTasks.length > 0 ? dbTasks : getTasks();
+      const allMotion = dbMotion.length > 0 ? dbMotion : getMotionTasks();
       
       let foundAttachment: TaskAttachment | null = null;
       let associatedTask: any = null;
@@ -278,18 +254,6 @@ export async function DELETE(req: Request) {
           fs.unlinkSync(filePath);
         } catch (fsUnlinkErr) {
           console.warn('[Upload] Failed to unlink local file (read-only filesystem):', fsUnlinkErr);
-        }
-      }
-    } else {
-      const storageClient = supabaseAdmin || supabase;
-      if (storageClient && cleanUrl.includes('task-attachments')) {
-        try {
-          const parts = cleanUrl.split('task-attachments/');
-          if (parts[1]) {
-            await storageClient.storage.from('task-attachments').remove([parts[1]]);
-          }
-        } catch (sbDelErr) {
-          console.warn('Failed to delete from Supabase storage:', sbDelErr);
         }
       }
     }

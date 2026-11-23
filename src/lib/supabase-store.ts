@@ -21,7 +21,7 @@ import { generateUUID, generateTaskCode, getCurrentYear, safeJsonParse, sanitize
 import { checkRateLimit } from './rate-limiter';
 import { canUserAccessTaskChat, canUserEditComment, canUserDeleteComment } from './chat-auth';
 import { determineTaskPipeline, isMockupTask, canForwardToMotion } from './pipeline-router';
-import { computeArchivePeriod } from './archive-engine';
+import { computeArchivePeriod, canUserRestoreTask } from './archive-engine';
 import {
   enqueueGoogleSheetsSync,
   buildTaskSyncPayload,
@@ -550,28 +550,64 @@ export async function getAllTasksWithRelations(): Promise<TaskWithRelations[]> {
   return cachedFetch('tasks_with_relations', async () => {
     if (supabase) {
       try {
-        // Run tasks query and users query concurrently
-        const [tasksResult, usersList] = await Promise.all([
-          supabase
-            .from('tasks')
-            .select(`
-              *,
-              client:clients(name, client_type),
-              content_type:content_types(name),
-              strat_pic:users!strat_pic_id(full_name),
-              design_pic:users!design_pic_id(full_name),
-              created_by_user:users!created_by(full_name),
-              motion_tasks(*, motion_pic:users!motion_pic_id(full_name)),
-              task_revisions(*)
-            `)
-            .order('created_at', { ascending: false }),
-          getUsers()
+        // Fetch tasks and related tables concurrently (SQL-portable, no PostgREST nested embeds)
+        const [
+          tasksResult,
+          usersList,
+          clientsList,
+          contentTypesList,
+          motionsResult,
+          revisionsResult,
+        ] = await Promise.all([
+          supabase.from('tasks').select('*').order('created_at', { ascending: false }),
+          getUsers(),
+          getClients(),
+          getContentTypes(),
+          supabase.from('motion_tasks').select('*'),
+          supabase.from('task_revisions').select('*'),
         ]);
 
-        const { data, error } = tasksResult;
+        const { data: rawTasks, error } = tasksResult;
 
-        if (!error && Array.isArray(data)) {
+        if (!error && Array.isArray(rawTasks)) {
           const userMap = new Map((usersList || []).map(u => [u.id, u.full_name]));
+          const clientMap = new Map((clientsList || []).map(c => [c.id, c]));
+          const contentTypeMap = new Map((contentTypesList || []).map(ct => [ct.id, ct]));
+
+          const motionsByTaskId = new Map<string, any[]>();
+          for (const m of (motionsResult?.data || []) as any[]) {
+            if (!m.task_id) continue;
+            const enrichedMotion = {
+              ...m,
+              motion_pic: m.motion_pic_id ? { full_name: userMap.get(m.motion_pic_id) || null } : null,
+            };
+            const list = motionsByTaskId.get(m.task_id) || [];
+            list.push(enrichedMotion);
+            motionsByTaskId.set(m.task_id, list);
+          }
+
+          const revisionsByTaskId = new Map<string, any[]>();
+          for (const r of (revisionsResult?.data || []) as any[]) {
+            if (!r.task_id) continue;
+            const list = revisionsByTaskId.get(r.task_id) || [];
+            list.push(r);
+            revisionsByTaskId.set(r.task_id, list);
+          }
+
+          const data = rawTasks.map((t: any) => {
+            const clientObj = clientMap.get(t.client_id);
+            const ctObj = contentTypeMap.get(t.content_type_id);
+            return {
+              ...t,
+              client: clientObj ? { name: clientObj.name, client_type: clientObj.client_type } : null,
+              content_type: ctObj ? { name: ctObj.name } : null,
+              strat_pic: t.strat_pic_id ? { full_name: userMap.get(t.strat_pic_id) || null } : null,
+              design_pic: t.design_pic_id ? { full_name: userMap.get(t.design_pic_id) || null } : null,
+              created_by_user: t.created_by ? { full_name: userMap.get(t.created_by) || null } : null,
+              motion_tasks: motionsByTaskId.get(t.id) || [],
+              task_revisions: revisionsByTaskId.get(t.id) || [],
+            };
+          });
 
           return data.map((t: any) => {
             let strat_concept_name: string | null = null;
@@ -756,27 +792,40 @@ export async function getTaskById(taskIdOrCode: string): Promise<TaskWithRelatio
   if (supabase) {
     try {
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(taskIdOrCode);
-      const query = supabase
-        .from('tasks')
-        .select(`
-          *,
-          client:clients(name, client_type),
-          content_type:content_types(name),
-          strat_pic:users!strat_pic_id(full_name),
-          design_pic:users!design_pic_id(full_name),
-          created_by_user:users!created_by(full_name),
-          motion_tasks(*, motion_pic:users!motion_pic_id(full_name)),
-          task_revisions(*)
-        `);
+      const query = supabase.from('tasks').select('*');
 
-      const { data, error } = isUuid
+      const { data: rawTask, error } = isUuid
         ? await query.eq('id', taskIdOrCode).maybeSingle()
         : await query.or(`id.eq.${taskIdOrCode},task_code.eq.${taskIdOrCode}`).maybeSingle();
 
-      if (!error && data) {
-        const usersList = await getUsers();
+      if (!error && rawTask) {
+        const [usersList, clientsList, contentTypesList, motionsRes, revisionsRes] = await Promise.all([
+          getUsers(),
+          getClients(),
+          getContentTypes(),
+          supabase.from('motion_tasks').select('*').eq('task_id', rawTask.id),
+          supabase.from('task_revisions').select('*').eq('task_id', rawTask.id),
+        ]);
+
         const userMap = new Map((usersList || []).map(u => [u.id, u.full_name]));
-        const t = data;
+        const clientObj = (clientsList || []).find(c => c.id === rawTask.client_id);
+        const ctObj = (contentTypesList || []).find(ct => ct.id === rawTask.content_type_id);
+
+        const enrichedMotions = ((motionsRes?.data || []) as any[]).map(m => ({
+          ...m,
+          motion_pic: m.motion_pic_id ? { full_name: userMap.get(m.motion_pic_id) || null } : null,
+        }));
+
+        const t: any = {
+          ...rawTask,
+          client: clientObj ? { name: clientObj.name, client_type: clientObj.client_type } : null,
+          content_type: ctObj ? { name: ctObj.name } : null,
+          strat_pic: rawTask.strat_pic_id ? { full_name: userMap.get(rawTask.strat_pic_id) || null } : null,
+          design_pic: rawTask.design_pic_id ? { full_name: userMap.get(rawTask.design_pic_id) || null } : null,
+          created_by_user: rawTask.created_by ? { full_name: userMap.get(rawTask.created_by) || null } : null,
+          motion_tasks: enrichedMotions,
+          task_revisions: (revisionsRes?.data || []) as any[],
+        };
 
         let strat_concept_name: string | null = t.strat_concept_name || null;
         let strat_concept_link: string | null = t.strat_concept_link ? sanitizeUrl(t.strat_concept_link) : null;
@@ -1282,7 +1331,7 @@ export async function markNotificationsRead(userId: string): Promise<void> {
   if (supabase) {
     try {
       await supabase.from('notifications')
-        .update({ read: true })
+        .update({ read: true, is_read: true })
         .eq('user_id', userId)
         .eq('read', false);
     } catch (err) {
@@ -1297,7 +1346,7 @@ export async function markNotificationAsRead(notifId: string): Promise<void> {
   if (supabase) {
     try {
       await supabase.from('notifications')
-        .update({ read: true })
+        .update({ read: true, is_read: true })
         .eq('id', notifId);
     } catch (err) {
       console.warn('Supabase markNotificationAsRead failed:', err);
@@ -3464,9 +3513,9 @@ export async function getDashboardStats(
   let tasks = await getAllTasksWithRelations();
   let motionTasks = await getMotionTasks();
 
-  // Exclude archived tasks from operational stats
-  tasks = tasks.filter(t => !isTaskArchived(t));
-  motionTasks = motionTasks.filter(m => !isMotionArchived(m));
+  // Exclude non-completed archived tasks from operational stats (keep completed tasks so Completed/SLA metrics stay accurate)
+  tasks = tasks.filter(t => !isTaskArchived(t) || isTaskDone(t));
+  motionTasks = motionTasks.filter(m => !isMotionArchived(m) || isMotionDone(m));
 
   // Apply date range / month / week filter if provided
   if (filterDateFrom && filterDateTo) {
@@ -3634,6 +3683,7 @@ export async function addHoliday(date: string, description: string): Promise<Hol
   try {
     const { data, error } = await supabase.from('holidays').insert([{
       date,
+      holiday_date: date,
       description
     }]).select().single();
     if (error) {
@@ -3946,6 +3996,20 @@ export async function updateUser(
 }
 
 export async function registerUser(email: string, fullName: string, passwordHash: string): Promise<boolean> {
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, fullName, password: passwordHash }),
+      });
+      const json = await res.json().catch(() => null);
+      return Boolean(res.ok && json?.success);
+    } catch {
+      return false;
+    }
+  }
+
   if (!supabase) return false;
   const avatar_initials = (fullName || email || '').trim().substring(0, 2).toUpperCase();
   const { data, error } = await supabase.from('users')
@@ -4476,7 +4540,7 @@ export async function getOperatorTaskItems(): Promise<OperatorTaskItem[]> {
     let operatorStatus: OperatorTaskStatus = 'READY';
     if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
       operatorStatus = rawStatus;
-    } else if (t.status_design === 'TASK_CLOSED' && t.operator_id) {
+    } else if (t.used_at || t.used_by) {
       operatorStatus = 'USED';
     }
 
@@ -4531,7 +4595,7 @@ export async function getOperatorTaskItems(): Promise<OperatorTaskItem[]> {
     let operatorStatus: OperatorTaskStatus = 'READY';
     if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
       operatorStatus = rawStatus;
-    } else if (mt.status_motion === 'COMPLETED' && mt.operator_id) {
+    } else if (mt.used_at || mt.used_by) {
       operatorStatus = 'USED';
     }
 
@@ -4949,7 +5013,7 @@ export async function archiveTask(taskId: string, userId: string): Promise<{
   if (supabase) {
     try {
       const nowIso = new Date().toISOString();
-      const { error } = await supabase.from('tasks').update({
+      const { data, error } = await supabase.from('tasks').update({
         is_archived: true,
         archived_at: nowIso,
         archived_by: userId,
@@ -4958,16 +5022,19 @@ export async function archiveTask(taskId: string, userId: string): Promise<{
         restored_at: null,
         restored_by: null,
         updated_at: nowIso
-      }).eq('id', taskId);
+      }).eq('id', taskId).select().maybeSingle();
 
-      if (error && (error.code === 'PGRST204' || error.message?.includes('column') || error.details?.includes('column'))) {
-        await supabase.from('tasks').update({
-          is_archived: true,
-          updated_at: nowIso
-        }).eq('id', taskId);
+      if (!error) {
+        invalidateStoreCache('tasks');
+        invalidateStoreCache('tasks_with_relations');
+        return {
+          success: true,
+          message: 'Task berhasil diarsipkan.',
+          task: data || result.task,
+        };
       }
     } catch (err) {
-      console.warn('Supabase archiveTask error:', err);
+      console.warn('Database archiveTask error:', err);
     }
   }
 
@@ -4986,7 +5053,7 @@ export async function archiveMotionTask(motionTaskId: string, userId: string): P
   if (supabase) {
     try {
       const nowIso = new Date().toISOString();
-      const { error } = await supabase.from('motion_tasks').update({
+      const { data, error } = await supabase.from('motion_tasks').update({
         is_archived: true,
         archived_at: nowIso,
         archived_by: userId,
@@ -4995,16 +5062,19 @@ export async function archiveMotionTask(motionTaskId: string, userId: string): P
         restored_at: null,
         restored_by: null,
         updated_at: nowIso
-      }).eq('id', motionTaskId);
+      }).eq('id', motionTaskId).select().maybeSingle();
 
-      if (error && (error.code === 'PGRST204' || error.message?.includes('column') || error.details?.includes('column'))) {
-        await supabase.from('motion_tasks').update({
-          is_archived: true,
-          updated_at: nowIso
-        }).eq('id', motionTaskId);
+      if (!error) {
+        invalidateStoreCache('motion_tasks');
+        invalidateStoreCache('tasks_with_relations');
+        return {
+          success: true,
+          message: 'Motion task berhasil diarsipkan.',
+          motionTask: data || result.motionTask,
+        };
       }
     } catch (err) {
-      console.warn('Supabase archiveMotionTask error:', err);
+      console.warn('Database archiveMotionTask error:', err);
     }
   }
 
@@ -5031,21 +5101,66 @@ export async function restoreTask(taskId: string, userId: string, userOverride?:
         }
       }
     } catch (err) {
-      console.warn('Could not fetch user from Supabase for restoreTask:', err);
+      console.warn('Could not fetch user from DB for restoreTask:', err);
     }
   }
 
-  const result = localStore.restoreTask(taskId, userId, user);
-  if (result.success && supabase) {
-    await supabase.from('tasks').update({
-      is_archived: false,
-      restored_at: new Date().toISOString(),
-      restored_by: userId
-    }).eq('id', taskId);
+  if (!user) {
+    return {
+      success: false,
+      message: 'Akses ditolak: Pengguna tidak ditemukan.',
+    };
   }
+
+  let targetTask: any = localStore.getTasks().find(t => t.id === taskId);
+  if (supabase) {
+    const { data: dbTask, error: fetchErr } = await supabase.from('tasks').select('*').eq('id', taskId).maybeSingle();
+    if (!fetchErr && dbTask) {
+      targetTask = dbTask;
+    }
+  }
+
+  if (!targetTask) {
+    return {
+      success: false,
+      message: 'Task tidak ditemukan.',
+    };
+  }
+
+  if (!canUserRestoreTask(user.role_name, user.id, targetTask)) {
+    return {
+      success: false,
+      message: 'Akses ditolak: Anda tidak memiliki izin untuk me-restore task ini dari arsip.',
+    };
+  }
+
+  const localResult = localStore.restoreTask(taskId, userId, user);
+
+  if (supabase) {
+    const nowIso = new Date().toISOString();
+    const { data, error } = await supabase.from('tasks').update({
+      is_archived: false,
+      restored_at: nowIso,
+      restored_by: userId,
+      updated_at: nowIso
+    }).eq('id', taskId).select().maybeSingle();
+
+    invalidateStoreCache('tasks');
+    invalidateStoreCache('tasks_with_relations');
+
+    if (error) {
+      return { success: false, message: error.message || 'Gagal me-restore task dari database.' };
+    }
+    return {
+      success: true,
+      message: 'Task berhasil dikembalikan dari arsip.',
+      task: data || localResult.task,
+    };
+  }
+
   invalidateStoreCache('tasks');
   invalidateStoreCache('tasks_with_relations');
-  return result;
+  return localResult;
 }
 
 export async function restoreMotionTask(motionTaskId: string, userId: string, userOverride?: User): Promise<{
@@ -5066,21 +5181,72 @@ export async function restoreMotionTask(motionTaskId: string, userId: string, us
         }
       }
     } catch (err) {
-      console.warn('Could not fetch user from Supabase for restoreMotionTask:', err);
+      console.warn('Could not fetch user from DB for restoreMotionTask:', err);
     }
   }
 
-  const result = localStore.restoreMotionTask(motionTaskId, userId, user);
-  if (result.success && supabase) {
-    await supabase.from('motion_tasks').update({
-      is_archived: false,
-      restored_at: new Date().toISOString(),
-      restored_by: userId
-    }).eq('id', motionTaskId);
+  if (!user) {
+    return {
+      success: false,
+      message: 'Akses ditolak: Pengguna tidak ditemukan.',
+    };
   }
+
+  let targetMotion: any = localStore.getMotionTasks().find(m => m.id === motionTaskId);
+  if (supabase) {
+    const { data: dbMotion, error: fetchErr } = await supabase.from('motion_tasks').select('*').eq('id', motionTaskId).maybeSingle();
+    if (!fetchErr && dbMotion) {
+      targetMotion = dbMotion;
+      if (dbMotion.task_id && !['ADMIN', 'TEAM_LEAD'].includes(user.role_name)) {
+        const { data: parentTask } = await supabase.from('tasks').select('*').eq('id', dbMotion.task_id).maybeSingle();
+        if (parentTask) {
+          targetMotion = { ...dbMotion, parentTask };
+        }
+      }
+    }
+  }
+
+  if (!targetMotion) {
+    return {
+      success: false,
+      message: 'Motion task tidak ditemukan.',
+    };
+  }
+
+  if (!canUserRestoreTask(user.role_name, user.id, targetMotion)) {
+    return {
+      success: false,
+      message: 'Akses ditolak: Anda tidak memiliki izin untuk me-restore motion task ini dari arsip.',
+    };
+  }
+
+  const localResult = localStore.restoreMotionTask(motionTaskId, userId, user);
+
+  if (supabase) {
+    const nowIso = new Date().toISOString();
+    const { data, error } = await supabase.from('motion_tasks').update({
+      is_archived: false,
+      restored_at: nowIso,
+      restored_by: userId,
+      updated_at: nowIso
+    }).eq('id', motionTaskId).select().maybeSingle();
+
+    invalidateStoreCache('motion_tasks');
+    invalidateStoreCache('tasks_with_relations');
+
+    if (error) {
+      return { success: false, message: error.message || 'Gagal me-restore motion task dari database.' };
+    }
+    return {
+      success: true,
+      message: 'Motion task berhasil dikembalikan dari arsip.',
+      motionTask: data || localResult.motionTask,
+    };
+  }
+
   invalidateStoreCache('motion_tasks');
   invalidateStoreCache('tasks_with_relations');
-  return result;
+  return localResult;
 }
 
 // ============================================================

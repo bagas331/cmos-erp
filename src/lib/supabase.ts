@@ -1,31 +1,61 @@
-import { createClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  createBrowserTursoExecutor,
+  createTursoCompatClient,
+  TursoCompatClient,
+} from './turso-client-adapter';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+export type DatabaseClient = SupabaseClient | TursoCompatClient;
+
+function createDatabaseClients(): {
+  dbClient: DatabaseClient | null;
+  dbAdminClient: DatabaseClient | null;
+  usingTurso: boolean;
+} {
+  if (typeof window === 'undefined') {
+    // Server-side: always use Turso when configured
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { isTursoConfigured, executeTursoQuery } = require('./turso') as typeof import('./turso');
+    if (isTursoConfigured()) {
+      const tursoServer = createTursoCompatClient(executeTursoQuery);
+      return {
+        dbClient: tursoServer,
+        dbAdminClient: tursoServer,
+        usingTurso: true,
+      };
+    }
+    return { dbClient: null, dbAdminClient: null, usingTurso: false };
+  }
+
+  // Browser-side: route queries through authenticated /api/db bridge
+  if (process.env.NEXT_PUBLIC_TURSO_ENABLED === 'true') {
+    const tursoBrowser = createTursoCompatClient(createBrowserTursoExecutor());
+    return {
+      dbClient: tursoBrowser,
+      dbAdminClient: tursoBrowser,
+      usingTurso: true,
+    };
+  }
+
+  return { dbClient: null, dbAdminClient: null, usingTurso: false };
+}
+
+const clients = createDatabaseClients();
 
 /**
- * Supabase client instance (Anon Key - Client & Server safe).
+ * Active Turso database client (with Supabase-compatible query interface).
  */
-export const supabase = supabaseUrl && supabaseAnonKey
-  ? createClient(supabaseUrl, supabaseAnonKey)
-  : null;
+export const supabase = clients.dbClient as SupabaseClient | null;
 
 /**
- * Supabase Admin client instance (Service Role Key - Server-side only).
- * Bypasses RLS for system operations like file uploads to storage buckets.
+ * Active Turso admin database client.
  */
-export const supabaseAdmin = supabaseUrl && supabaseServiceRoleKey
-  ? createClient(supabaseUrl, supabaseServiceRoleKey, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false
-      }
-    })
-  : supabase;
+export const supabaseAdmin = clients.dbAdminClient as SupabaseClient | null;
+
+export const isUsingTurso = clients.usingTurso;
 
 /**
- * Check if Supabase is configured and available.
+ * Check if the Turso database backend is configured and available.
  */
 export function isSupabaseConfigured(): boolean {
   return !!supabase;

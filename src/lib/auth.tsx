@@ -76,11 +76,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return true;
         }
       }
+      // If server explicitly rejected credentials or account status, do NOT fall through to local fallback
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        return false;
+      }
     } catch (err) {
-      console.warn("API login failed, attempting local fallback store:", err);
+      console.warn("API login unreachable, attempting local offline store:", err);
     }
 
-    // Fallback: Authenticate via local / supabase store cache
+    // Offline fallback (only when API is unconfigured 503 or unreachable): strictly match exact user password_hash
     try {
       const { getUsers } = await import('./supabase-store');
       const allUsers = await getUsers();
@@ -88,11 +92,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         (u) =>
           u.email.toLowerCase() === cleanEmail &&
           u.is_active !== false &&
-          (u.password_hash === password ||
-            !u.password_hash ||
-            password === `${u.email.split('@')[0]}123` ||
-            password === 'admin123' ||
-            password === 'demo123')
+          Boolean(u.password_hash) &&
+          u.password_hash === password
       );
       if (matched) {
         const { password_hash, ...safeUser } = matched;

@@ -15,7 +15,7 @@ import {
   createTask, editTask, assignTask, updateTaskStatus, submitTask, requestRevision, forwardTaskToMotion,
   deleteTask, updateStratStatus, submitStrategicConcept, handoverStrategicTaskToGD,
   getComments, addComment, deleteComment, getInvolvedUserIds,
-  restoreTask, archiveTask, assignOperatorToTask, updateTaskDueDate, autoArchiveCompletedTasks, addTaskAttachment, removeTaskAttachment
+  restoreTask, archiveTask, assignOperatorToTask, updateTaskDueDate, autoArchiveCompletedTasks
 } from '@/lib/supabase-store';
 import {
   DESIGN_STATUS_COLORS, DESIGN_STATUS_LABELS, DESIGN_KANBAN_COLUMNS,
@@ -41,12 +41,11 @@ import {
   MessageCircle, CornerDownRight, Check, Paperclip, Image as ImageIcon,
   Video as VideoIcon, Maximize2, Eye, FileVideo, XCircle,
   FolderCheck, Calendar, ChevronLeft, TrendingUp, Layers, CheckCheck, RefreshCw, Archive,
-  Compass, ShoppingBag, Share2, Copy
+  Compass, ShoppingBag, Share2, Copy, ArrowUpDown
 } from 'lucide-react';
 import { downloadCSV } from '@/lib/export';
 import { TaskChatSection } from '@/components/task-chat-section';
 import { RequestKanbanCard } from '@/components/request-kanban-card';
-import { RequestImageUpload } from '@/components/request-image-upload';
 import { useKanbanScroll } from '@/lib/use-kanban-scroll';
 import { KanbanScrollToolbar, KanbanFloatingArrows } from '@/components/kanban-scroll-toolbar';
 import { ModalPortal } from '@/components/modal-portal';
@@ -1031,7 +1030,12 @@ function TasksPageContent() {
     const years = new Set<string>();
     accessibleApprovedTasks.forEach(t => {
       const dt = t.approved_at || t.submission_date || t.updated_at || t.created_at;
-      if (dt) years.add(new Date(dt).getFullYear().toString());
+      if (dt) {
+        const y = new Date(dt).getFullYear();
+        if (!isNaN(y) && y >= 2000 && y <= 2100) {
+          years.add(String(y));
+        }
+      }
     });
     years.add(new Date().getFullYear().toString());
     return Array.from(years).sort().reverse();
@@ -1060,17 +1064,28 @@ function TasksPageContent() {
   const currentArchiveMonthNum = parseInt(archiveMonth, 10) || (new Date().getMonth() + 1);
   const currentArchiveYearNum = parseInt(archiveYear, 10) || new Date().getFullYear();
   const daysInArchiveMonth = new Date(currentArchiveYearNum, currentArchiveMonthNum, 0).getDate();
-  const currentMonthShort = MONTH_NAMES_SHORT[currentArchiveMonthNum - 1] || '';
+  const currentMonthShort = archiveMonth === 'all' ? '' : (MONTH_NAMES_SHORT[currentArchiveMonthNum - 1] || '');
   const currentMonthFullName = MONTH_NAMES_ID[currentArchiveMonthNum - 1] || '';
 
+  const archivePeriodLabel = useMemo(() => {
+    if (archiveYear === 'all' && archiveMonth === 'all') return 'Semua Periode';
+    if (archiveMonth === 'all') return `Semua Bulan ${archiveYear}`;
+    if (archiveYear === 'all') return `${currentMonthFullName} (Semua Tahun)`;
+    return `${currentMonthFullName} ${archiveYear}`;
+  }, [archiveYear, archiveMonth, currentMonthFullName]);
+
   // Dynamic 5 Week Columns for Selected Month & Year
-  const archiveKanbanColumns = useMemo(() => [
-    { week: 1, label: 'Week 1', dateRange: `1 - 7 ${currentMonthShort}` },
-    { week: 2, label: 'Week 2', dateRange: `8 - 14 ${currentMonthShort}` },
-    { week: 3, label: 'Week 3', dateRange: `15 - 21 ${currentMonthShort}` },
-    { week: 4, label: 'Week 4', dateRange: `22 - 28 ${currentMonthShort}` },
-    { week: 5, label: 'Week 5', dateRange: `29 - ${daysInArchiveMonth} ${currentMonthShort}` },
-  ], [currentMonthShort, daysInArchiveMonth]);
+  const archiveKanbanColumns = useMemo(() => {
+    const suffix = currentMonthShort ? ` ${currentMonthShort}` : '';
+    const lastDay = archiveMonth === 'all' ? 31 : daysInArchiveMonth;
+    return [
+      { week: 1, label: 'Week 1', dateRange: `${currentMonthShort ? '1 - 7' : 'Tgl 1 - 7'}${suffix}` },
+      { week: 2, label: 'Week 2', dateRange: `${currentMonthShort ? '8 - 14' : 'Tgl 8 - 14'}${suffix}` },
+      { week: 3, label: 'Week 3', dateRange: `${currentMonthShort ? '15 - 21' : 'Tgl 15 - 21'}${suffix}` },
+      { week: 4, label: 'Week 4', dateRange: `${currentMonthShort ? '22 - 28' : 'Tgl 22 - 28'}${suffix}` },
+      { week: 5, label: 'Week 5', dateRange: `${currentMonthShort ? `29 - ${lastDay}` : `Tgl 29 - ${lastDay}`}${suffix}` },
+    ];
+  }, [archiveMonth, currentMonthShort, daysInArchiveMonth]);
 
   // Period Navigation Handlers
   const handlePrevMonth = () => {
@@ -1120,17 +1135,19 @@ function TasksPageContent() {
   // Filtered Approved Tasks for Archive
   const filteredArchiveTasks = useMemo(() => {
     return accessibleApprovedTasks.filter(t => {
-      const approvalDate = t.approved_at || t.submission_date || t.updated_at || t.created_at;
-      const dateObj = new Date(approvalDate);
-      const taskYear = dateObj.getFullYear().toString();
-      const taskMonth = (dateObj.getMonth() + 1).toString();
-      const taskWeek = getWeekOfMonth(approvalDate).toString();
+      const rawDate = t.approved_at || t.submission_date || t.updated_at || t.created_at;
+      const parsedDate = new Date(rawDate);
+      const dateObj = isNaN(parsedDate.getTime()) ? new Date(t.created_at) : parsedDate;
+      const validDate = !isNaN(dateObj.getTime());
+      const taskYear = validDate ? dateObj.getFullYear().toString() : '';
+      const taskMonthNum = validDate ? dateObj.getMonth() + 1 : 0;
+      const taskWeek = validDate ? getWeekOfMonth(dateObj).toString() : '';
 
       // Year filter
       if (archiveYear !== 'all' && taskYear !== archiveYear) return false;
 
       // Month filter
-      if (archiveMonth !== 'all' && taskMonth !== archiveMonth) return false;
+      if (archiveMonth !== 'all' && taskMonthNum !== Number(archiveMonth)) return false;
 
       // Week filter
       if (archiveWeek !== 'all' && taskWeek !== archiveWeek) return false;
@@ -1198,7 +1215,10 @@ function TasksPageContent() {
     return accessibleApprovedTasks.filter(t => {
       const dt = t.approved_at || t.submission_date || t.updated_at || t.created_at;
       const d = new Date(dt);
-      return d.getFullYear().toString() === archiveYear && (d.getMonth() + 1).toString() === archiveMonth;
+      if (isNaN(d.getTime())) return false;
+      const yMatch = archiveYear === 'all' || d.getFullYear().toString() === archiveYear;
+      const mMatch = archiveMonth === 'all' || (d.getMonth() + 1) === Number(archiveMonth);
+      return yMatch && mMatch;
     }).length;
   }, [accessibleApprovedTasks, archiveYear, archiveMonth]);
 
@@ -2271,7 +2291,7 @@ function TasksPageContent() {
                 </div>
               </div>
               <p className="text-[11px] text-[var(--text-secondary)] mt-2 truncate">
-                {currentMonthFullName} {archiveYear}
+                {archivePeriodLabel}
               </p>
             </div>
 
@@ -2319,7 +2339,7 @@ function TasksPageContent() {
 
               <div className="flex items-center px-4 py-1.5 bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg min-w-[160px] justify-center text-center">
                 <span className="text-sm font-bold text-[var(--text-primary)]">
-                  {currentMonthFullName} {archiveYear}
+                  {archivePeriodLabel}
                 </span>
               </div>
 
@@ -2548,6 +2568,27 @@ function TasksPageContent() {
                   </select>
                 </div>
               )}
+
+              {/* Sort Dropdown */}
+              <div className="flex items-center gap-2 bg-[var(--bg-secondary)] px-3 py-1.5 rounded-lg border border-[var(--border-primary)]">
+                <ArrowUpDown className="w-3.5 h-3.5 text-orange-400" />
+                <span className="text-xs font-semibold text-[var(--text-muted)]">Sort:</span>
+                <select
+                  value={archiveSort}
+                  onChange={(e) => {
+                    setArchiveSort(e.target.value);
+                    setArchivePage(1);
+                  }}
+                  className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-none cursor-pointer pr-2"
+                >
+                  <option value="approved_desc" className="bg-[var(--bg-secondary)]">Approval: Terbaru</option>
+                  <option value="approved_asc" className="bg-[var(--bg-secondary)]">Approval: Terlama</option>
+                  <option value="req_date_desc" className="bg-[var(--bg-secondary)]">Request: Terbaru</option>
+                  <option value="req_date_asc" className="bg-[var(--bg-secondary)]">Request: Terlama</option>
+                  <option value="code_asc" className="bg-[var(--bg-secondary)]">Kode: A-Z</option>
+                  <option value="code_desc" className="bg-[var(--bg-secondary)]">Kode: Z-A</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -2557,15 +2598,10 @@ function TasksPageContent() {
               {archiveKanbanColumns
                 .filter(col => archiveWeek === 'all' || archiveWeek === String(col.week))
                 .map(col => {
-                  const colTasks = filteredArchiveTasks
+                  const colTasks = sortedArchiveTasks
                     .filter(t => {
                       const dt = t.approved_at || t.submission_date || t.updated_at || t.created_at;
                       return getWeekOfMonth(dt) === col.week;
-                    })
-                    .sort((a, b) => {
-                      const dateA = new Date(a.approved_at || a.submission_date || a.updated_at || a.created_at).getTime();
-                      const dateB = new Date(b.approved_at || b.submission_date || b.updated_at || b.created_at).getTime();
-                      return dateB - dateA; // Latest approved first
                     });
 
                   return (
@@ -3754,23 +3790,19 @@ function TaskFormModal({
             </span>
           </div>
 
-          {/* CREATIVE BRIEF & OBJECTIVE (WITH INTEGRATED PHOTO ATTACHMENT ICON) */}
-          <div className="p-2.5 rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-secondary)]">
-            <RequestImageUpload
-              section="brief"
-              title="Creative Brief & Objective"
-              attachments={form.attachments || []}
-              onChange={atts => setForm(prev => ({ ...prev, attachments: atts }))}
-              maxFiles={10}
-            >
-              <textarea 
-                className="input py-1.5 text-xs w-full mt-1.5" 
-                rows={2} 
-                placeholder="Catatan brief, link aset referensi, atau instruksi..."
-                value={form.notes} 
-                onChange={e => setForm({ ...form, notes: e.target.value })} 
-              />
-            </RequestImageUpload>
+          {/* CREATIVE BRIEF & LINK REFERENSI */}
+          <div className="p-2.5 rounded-lg bg-[var(--bg-tertiary)] border border-[var(--border-secondary)] space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-blue-400" />
+              Creative Brief &amp; Link Referensi
+            </label>
+            <textarea 
+              className="input py-1.5 text-xs w-full" 
+              rows={3} 
+              placeholder="Catatan brief, link aset referensi (Google Drive, Figma, dll.), atau instruksi..."
+              value={form.notes} 
+              onChange={e => setForm({ ...form, notes: e.target.value })} 
+            />
           </div>
           </div>
 
@@ -4625,26 +4657,7 @@ function TaskDetailModal({
   const [copiedLink, setCopiedLink] = useState(false);
   const [commentCount, setCommentCount] = useState<number>(task?.comments?.length || 0);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
-  const [taskAttachments, setTaskAttachments] = useState<TaskAttachment[]>(task?.attachments || []);
   const [isDeleting, setIsDeleting] = useState(false);
-
-  useEffect(() => {
-    setTaskAttachments(task?.attachments || []);
-  }, [task?.attachments]);
-
-  const handleDirectUpload = async (newAttachment: TaskAttachment): Promise<void> => {
-    if (!task) return;
-    await addTaskAttachment(task.id, newAttachment);
-    setTaskAttachments(prev => [...prev, newAttachment]);
-    onRefresh();
-  };
-
-  const handleDirectDelete = async (attachmentId: string): Promise<void> => {
-    if (!task) return;
-    await removeTaskAttachment(task.id, attachmentId);
-    setTaskAttachments(prev => prev.filter(a => a.id !== attachmentId));
-    onRefresh();
-  };
 
   if (!task) return null;
 
@@ -4978,27 +4991,20 @@ function TaskDetailModal({
               </div>
             </div>
 
-            {/* Creative Brief & Technical Objective with Integrated Photo Attachment */}
+            {/* Creative Brief & Technical Objective */}
             <div className="p-2.5 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-primary)] space-y-1.5">
-              <RequestImageUpload
-                section="brief"
-                title="Creative Brief & Objective"
-                attachments={taskAttachments}
-                onChange={setTaskAttachments}
-                onDirectUpload={canEdit ? handleDirectUpload : undefined}
-                onDirectDelete={canEdit ? handleDirectDelete : undefined}
-                readOnly={!canEdit}
-                maxFiles={10}
-                headerExtra={
-                  <span className="text-[10px] text-[var(--text-muted)] font-medium">
-                    Req: {formatDisplayDate(task.req_date)}
-                  </span>
-                }
-              >
-                <p className="text-xs text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed m-0 font-normal max-h-24 overflow-y-auto custom-scrollbar pr-1 mt-1">
-                  {task.notes || 'Tidak ada catatan brief khusus yang disertakan.'}
-                </p>
-              </RequestImageUpload>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-blue-400" />
+                  Creative Brief &amp; Objective
+                </span>
+                <span className="text-[10px] text-[var(--text-muted)] font-medium">
+                  Req: {formatDisplayDate(task.req_date)}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed m-0 font-normal max-h-24 overflow-y-auto custom-scrollbar pr-1 mt-1">
+                {task.notes || 'Tidak ada catatan brief khusus yang disertakan.'}
+              </p>
               <div className="flex flex-wrap gap-1 pt-1 border-t border-[var(--border-secondary)]">
                 <span className="text-[9px] px-1.5 py-0.2 rounded bg-[var(--bg-tertiary)] border border-[var(--border-secondary)] text-[var(--text-secondary)]">
                   Format: PSD / Output Design

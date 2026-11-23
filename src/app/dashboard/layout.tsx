@@ -15,7 +15,7 @@ import {
   Building2, FileType, X, CheckCheck, Search, Menu,
   MessageSquare, RefreshCw, AlertTriangle, CheckCircle2,
   PanelLeftClose, PanelLeftOpen, Compass, Layers, ShoppingBag, Archive,
-  CalendarDays, TrendingUp, ShieldCheck, Plus, Timer, Tv
+  CalendarDays, TrendingUp, ShieldCheck, Plus, Timer, Sparkles
 } from 'lucide-react';
 import { formatRelativeTime } from '@/lib/utils';
 import { ThemeToggle } from '@/components/theme-toggle';
@@ -45,7 +45,7 @@ const NAV_SECTIONS: NavSectionConfig[] = [
       { href: '/dashboard/tasks?pipeline=GD_MOCKUP', label: 'GD Mockup Pipeline', icon: Layers, roles: ALL_TEAM_ROLES },
       { href: '/dashboard/tasks?pipeline=GD_NON_MOCKUP', label: 'GD E-Commerce Pipeline', icon: ShoppingBag, roles: ALL_TEAM_ROLES },
       { href: '/dashboard/motion', label: 'Motion Pipeline', icon: Film, roles: ALL_TEAM_ROLES },
-      { href: '/dashboard/handover', label: 'Handover & Operator', icon: Tv, roles: ALL_TEAM_ROLES },
+      { href: '/dashboard/ai-assistant', label: 'AI Assistant', icon: Sparkles, roles: ALL_TEAM_ROLES },
     ],
   },
   {
@@ -116,8 +116,6 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     const targetPipeline = searchParams?.get('pipeline') || 'GD_MOCKUP';
     if (pathname === '/dashboard/motion') {
       router.push(q ? `/dashboard/motion?q=${encodeURIComponent(q)}` : '/dashboard/motion');
-    } else if (pathname === '/dashboard/handover') {
-      router.push(q ? `/dashboard/handover?q=${encodeURIComponent(q)}` : '/dashboard/handover');
     } else {
       router.push(q ? `/dashboard/tasks?pipeline=${targetPipeline}&q=${encodeURIComponent(q)}` : `/dashboard/tasks?pipeline=${targetPipeline}`);
     }
@@ -156,7 +154,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     fetchNotifs();
 
     let channel: any = null;
-    if (supabase) {
+    if (supabase && typeof supabase.channel === 'function') {
       channel = supabase
         .channel(`user-notifications:${user.id}`)
         .on(
@@ -412,7 +410,15 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setShowNotif(!showNotif)}
               className="btn-secondary"
-              style={{ width: '32px', height: '32px', padding: 0, position: 'relative' }}
+              style={{
+                width: '32px',
+                height: '32px',
+                padding: 0,
+                position: 'relative',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
               title="Notifikasi"
               aria-label="Notifikasi"
             >

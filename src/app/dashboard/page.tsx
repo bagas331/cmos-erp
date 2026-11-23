@@ -5,7 +5,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '@/lib/auth';
 import { usePersistedState } from '@/lib/use-persistent-state';
 import { getDashboardStats, getAllTasksWithRelations, getDesignerWorkloads } from '@/lib/supabase-store';
-import { isTaskArchived, matchesPeriod } from '@/lib/task-status';
+import { isTaskArchived, isTaskDone, matchesPeriod } from '@/lib/task-status';
 import { DESIGN_STATUS_COLORS, DESIGN_STATUS_LABELS, EXCELLENCE_COLORS, EXCELLENCE_LABELS } from '@/lib/constants';
 import { formatDisplayDate, getMonthName, getInitials, getPriorityDetails, getDueDateSemanticStatus } from '@/lib/utils';
 import { DashboardStats, TaskWithRelations, DesignerWorkload, OperationalExcellence } from '@/lib/types';
@@ -39,9 +39,9 @@ export default function DashboardPage() {
       setWorkloads(w);
       setAllTasksRaw(allTasks);
 
-      // Filter tasks by period (excluding archived) for recent tasks and SLA breakdown
+      // Filter tasks by period (including completed tasks even if archived) for recent tasks and SLA breakdown
       const periodTasks = allTasks.filter(t => {
-        if (isTaskArchived(t)) return false;
+        if (isTaskArchived(t) && !isTaskDone(t)) return false;
         return matchesPeriod(t.req_date || t.created_at, {
           year: filterYear,
           month: filterMonth,

@@ -653,16 +653,17 @@ export default function ProductivityTrackerPage() {
           <div className="relative flex items-center flex-1">
             <Search
               className="w-4 h-4 text-[var(--text-muted)] pointer-events-none"
-              style={{ position: 'absolute', left: '11px' }}
+              style={{ position: 'absolute', left: '12px' }}
             />
             <input
               type="text"
-              placeholder="Cari nama desainer / PIC, kode task, atau brand..."
+              aria-label="Cari Anggota / Task"
+              placeholder="Cari nama desainer, kode task, klien..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               style={{
                 height: '34px',
-                paddingLeft: '34px',
+                paddingLeft: '38px',
                 paddingRight: searchQuery ? '30px' : '12px',
               }}
               className="w-full text-xs rounded-lg bg-[var(--bg-primary)] border border-[var(--border-primary)] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"

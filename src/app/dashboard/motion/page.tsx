@@ -22,9 +22,7 @@ import {
   restoreMotionTask,
   archiveMotionTask,
   autoArchiveCompletedTasks,
-  updateMotionDueDate,
-  addTaskAttachment,
-  removeTaskAttachment
+  updateMotionDueDate
 } from '@/lib/supabase-store';
 import { TaskChatSection } from '@/components/task-chat-section';
 import { MotionKanbanCard } from '@/components/motion-kanban-card';
@@ -116,7 +114,6 @@ import {
   Share2,
   Copy
 } from 'lucide-react';
-import { RequestImageUpload } from '@/components/request-image-upload';
 import { useKanbanScroll } from '@/lib/use-kanban-scroll';
 import { KanbanScrollToolbar, KanbanFloatingArrows } from '@/components/kanban-scroll-toolbar';
 
@@ -525,12 +522,13 @@ function MotionPageContent() {
   const approvedMotionTasksCount = accessibleApprovedMotionTasks.length;
 
   const thisMonthApprovedCount = useMemo(() => {
-    const currentY = parseInt(archiveYear, 10) || new Date().getFullYear();
-    const currentM = parseInt(archiveMonth, 10) || (new Date().getMonth() + 1);
     return accessibleApprovedMotionTasks.filter(mt => {
       const dt = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
       const d = new Date(dt);
-      return d.getFullYear() === currentY && (d.getMonth() + 1) === currentM;
+      if (isNaN(d.getTime())) return false;
+      const yMatch = archiveYear === 'all' || String(d.getFullYear()) === archiveYear;
+      const mMatch = archiveMonth === 'all' || (d.getMonth() + 1) === Number(archiveMonth);
+      return yMatch && mMatch;
     }).length;
   }, [accessibleApprovedMotionTasks, archiveYear, archiveMonth]);
 
@@ -561,7 +559,12 @@ function MotionPageContent() {
     const years = new Set<string>();
     accessibleApprovedMotionTasks.forEach(mt => {
       const dt = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
-      if (dt) years.add(new Date(dt).getFullYear().toString());
+      if (dt) {
+        const y = new Date(dt).getFullYear();
+        if (!isNaN(y) && y >= 2000 && y <= 2100) {
+          years.add(String(y));
+        }
+      }
     });
     years.add(new Date().getFullYear().toString());
     return Array.from(years).sort().reverse();
@@ -601,26 +604,41 @@ function MotionPageContent() {
   const currentArchiveMonthNum = parseInt(archiveMonth, 10) || (new Date().getMonth() + 1);
   const currentArchiveYearNum = parseInt(archiveYear, 10) || new Date().getFullYear();
   const daysInArchiveMonth = new Date(currentArchiveYearNum, currentArchiveMonthNum, 0).getDate();
-  const currentMonthShort = MONTH_NAMES_SHORT[currentArchiveMonthNum - 1] || '';
+  const currentMonthShort = archiveMonth === 'all' ? '' : (MONTH_NAMES_SHORT[currentArchiveMonthNum - 1] || '');
   const currentMonthFullName = MONTH_NAMES_ID[currentArchiveMonthNum - 1] || '';
 
-  // Dynamic 5 Week Columns for Selected Month & Year
-  const archiveKanbanColumns = useMemo(() => [
-    { week: 1, label: 'Week 1', dateRange: `1 - 7 ${currentMonthShort}` },
-    { week: 2, label: 'Week 2', dateRange: `8 - 14 ${currentMonthShort}` },
-    { week: 3, label: 'Week 3', dateRange: `15 - 21 ${currentMonthShort}` },
-    { week: 4, label: 'Week 4', dateRange: `22 - 28 ${currentMonthShort}` },
-    { week: 5, label: 'Week 5', dateRange: `29 - ${daysInArchiveMonth} ${currentMonthShort}` },
-  ], [currentMonthShort, daysInArchiveMonth]);
+  const archivePeriodLabel = useMemo(() => {
+    if (archiveYear === 'all' && archiveMonth === 'all') return 'Semua Periode';
+    if (archiveMonth === 'all') return `Semua Bulan ${archiveYear}`;
+    if (archiveYear === 'all') return `${currentMonthFullName} (Semua Tahun)`;
+    return `${currentMonthFullName} ${archiveYear}`;
+  }, [archiveYear, archiveMonth, currentMonthFullName]);
 
-  const archiveWeekOptions = useMemo(() => [
-    { value: 'all', label: 'All Weeks' },
-    { value: '1', label: `Week 1 (1 - 7 ${currentMonthShort})` },
-    { value: '2', label: `Week 2 (8 - 14 ${currentMonthShort})` },
-    { value: '3', label: `Week 3 (15 - 21 ${currentMonthShort})` },
-    { value: '4', label: `Week 4 (22 - 28 ${currentMonthShort})` },
-    { value: '5', label: `Week 5 (29 - ${daysInArchiveMonth} ${currentMonthShort})` },
-  ], [currentMonthShort, daysInArchiveMonth]);
+  // Dynamic 5 Week Columns for Selected Month & Year
+  const archiveKanbanColumns = useMemo(() => {
+    const suffix = currentMonthShort ? ` ${currentMonthShort}` : '';
+    const lastDay = archiveMonth === 'all' ? 31 : daysInArchiveMonth;
+    return [
+      { week: 1, label: 'Week 1', dateRange: `${currentMonthShort ? '1 - 7' : 'Tgl 1 - 7'}${suffix}` },
+      { week: 2, label: 'Week 2', dateRange: `${currentMonthShort ? '8 - 14' : 'Tgl 8 - 14'}${suffix}` },
+      { week: 3, label: 'Week 3', dateRange: `${currentMonthShort ? '15 - 21' : 'Tgl 15 - 21'}${suffix}` },
+      { week: 4, label: 'Week 4', dateRange: `${currentMonthShort ? '22 - 28' : 'Tgl 22 - 28'}${suffix}` },
+      { week: 5, label: 'Week 5', dateRange: `${currentMonthShort ? `29 - ${lastDay}` : `Tgl 29 - ${lastDay}`}${suffix}` },
+    ];
+  }, [archiveMonth, currentMonthShort, daysInArchiveMonth]);
+
+  const archiveWeekOptions = useMemo(() => {
+    const suffix = currentMonthShort ? ` ${currentMonthShort}` : '';
+    const lastDay = archiveMonth === 'all' ? 31 : daysInArchiveMonth;
+    return [
+      { value: 'all', label: 'All Weeks' },
+      { value: '1', label: `Week 1 (${currentMonthShort ? '1 - 7' : 'Tgl 1 - 7'}${suffix})` },
+      { value: '2', label: `Week 2 (${currentMonthShort ? '8 - 14' : 'Tgl 8 - 14'}${suffix})` },
+      { value: '3', label: `Week 3 (${currentMonthShort ? '15 - 21' : 'Tgl 15 - 21'}${suffix})` },
+      { value: '4', label: `Week 4 (${currentMonthShort ? '22 - 28' : 'Tgl 22 - 28'}${suffix})` },
+      { value: '5', label: `Week 5 (${currentMonthShort ? `29 - ${lastDay}` : `Tgl 29 - ${lastDay}`}${suffix})` },
+    ];
+  }, [archiveMonth, currentMonthShort, daysInArchiveMonth]);
 
   const handlePrevMonth = () => {
     const currentM = parseInt(archiveMonth, 10);
@@ -668,17 +686,19 @@ function MotionPageContent() {
 
   const filteredArchiveMotionTasks = useMemo(() => {
     return accessibleApprovedMotionTasks.filter(mt => {
-      const approvalDate = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
-      const dateObj = new Date(approvalDate);
-      const taskYear = dateObj.getFullYear().toString();
-      const taskMonth = (dateObj.getMonth() + 1).toString();
-      const taskWeek = getWeekOfMonth(approvalDate).toString();
+      const rawDate = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
+      const parsedDate = new Date(rawDate);
+      const dateObj = isNaN(parsedDate.getTime()) ? new Date(mt.created_at) : parsedDate;
+      const validDate = !isNaN(dateObj.getTime());
+      const taskYear = validDate ? dateObj.getFullYear().toString() : '';
+      const taskMonthNum = validDate ? dateObj.getMonth() + 1 : 0;
+      const taskWeek = validDate ? getWeekOfMonth(dateObj).toString() : '';
       const clientName = mt.parentTask?.client_name || allClients.find(c => c.id === mt.client_id)?.name || 'Unknown Client';
       const picUser = motionUsers.find(u => u.id === mt.motion_pic_id);
       const motionPicName = picUser?.full_name || 'Unassigned';
 
       if (archiveYear !== 'all' && taskYear !== archiveYear) return false;
-      if (archiveMonth !== 'all' && taskMonth !== archiveMonth) return false;
+      if (archiveMonth !== 'all' && taskMonthNum !== Number(archiveMonth)) return false;
       if (archiveWeek !== 'all' && taskWeek !== archiveWeek) return false;
       if (archivePic !== 'all' && motionPicName !== archivePic) return false;
       if (archiveClient !== 'all' && clientName !== archiveClient) return false;
@@ -888,10 +908,10 @@ function MotionPageContent() {
         await handleStatusChange(mt.id, 'APPROVED');
       } else if (targetStatus === 'COMPLETED') {
         if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
-          alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat melakukan handover/complete.');
+          alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat menyelesaikan task ini.');
           return;
         }
-        setShowHandoverModal(mt.id);
+        await handleStatusChange(mt.id, 'COMPLETED');
       }
     } catch (err: any) {
       console.error('Error on motion drop transition:', err);
@@ -1465,7 +1485,6 @@ function MotionPageContent() {
                                 onStatusChange={(id, newStatus) => handleStatusChange(id, newStatus)}
                                 onSubmit={(id) => setShowSubmitModal(id)}
                                 onRevision={(id) => setShowRevisionModal(id)}
-                                onHandover={(id) => setShowHandoverModal(id)}
                                 onArchive={handleArchiveMotionTask}
                                 onUndo={(id, prevStatus) => handleStatusChange(id, prevStatus)}
                                 onDelete={handleDeleteMotionTask}
@@ -1536,7 +1555,6 @@ function MotionPageContent() {
                             onStatusChange={(id, status) => handleStatusChange(id, status)}
                             onSubmit={(id) => setShowSubmitModal(id)}
                             onRevision={(id) => setShowRevisionModal(id)}
-                            onHandover={(id) => setShowHandoverModal(id)}
                             onUndo={(id, prevStatus) => handleStatusChange(id, prevStatus)}
                             onRestore={handleRestoreMotionTask}
                             onDelete={handleDeleteMotionTask}
@@ -1610,7 +1628,6 @@ function MotionPageContent() {
                                 onStatusChange={(id, status) => handleStatusChange(id, status)}
                                 onSubmit={(id) => setShowSubmitModal(id)}
                                 onRevision={(id) => setShowRevisionModal(id)}
-                                onHandover={(id) => setShowHandoverModal(id)}
                                 onUndo={(id, prevStatus) => handleStatusChange(id, prevStatus)}
                                 onRestore={handleRestoreMotionTask}
                                 onDelete={handleDeleteMotionTask}
@@ -1800,7 +1817,7 @@ function MotionPageContent() {
                 </div>
               </div>
               <p className="text-[11px] text-[var(--text-secondary)] mt-2 truncate">
-                {currentMonthFullName} {archiveYear}
+                {archivePeriodLabel}
               </p>
             </div>
 
@@ -1848,7 +1865,7 @@ function MotionPageContent() {
 
               <div className="flex items-center px-4 py-1.5 bg-[var(--bg-secondary)] border border-[var(--border-primary)] rounded-lg min-w-[160px] justify-center text-center">
                 <span className="text-sm font-bold text-[var(--text-primary)]">
-                  {currentMonthFullName} {archiveYear}
+                  {archivePeriodLabel}
                 </span>
               </div>
 
@@ -2152,15 +2169,10 @@ function MotionPageContent() {
               {archiveKanbanColumns
                 .filter(col => archiveWeek === 'all' || archiveWeek === String(col.week))
                 .map(col => {
-                  const colTasks = filteredArchiveMotionTasks
+                  const colTasks = sortedArchiveMotionTasks
                     .filter(mt => {
                       const dt = mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
                       return getWeekOfMonth(dt) === col.week;
-                    })
-                    .sort((a, b) => {
-                      const dateA = new Date(a.approved_at || a.apply_date || a.updated_at || a.created_at).getTime();
-                      const dateB = new Date(b.approved_at || b.apply_date || b.updated_at || b.created_at).getTime();
-                      return dateB - dateA; // Latest approved first
                     });
 
                   return (
@@ -2457,7 +2469,6 @@ function MotionPageContent() {
             onAssign={() => switchModal('ASSIGN', { taskId: showDetail.id })}
             onSubmit={() => switchModal('SUBMIT', { taskId: showDetail.id })}
             onRevise={() => switchModal('REVISION', { taskId: showDetail.id })}
-            onHandover={() => switchModal('HANDOVER', { taskId: showDetail.id })}
             onEdit={() => switchModal('EDIT', { taskId: showDetail.id })}
             onApprove={async () => {
               await handleStatusChange(showDetail.id, 'APPROVED');
@@ -2552,7 +2563,6 @@ function MotionDetailModal({
   onAssign,
   onSubmit,
   onRevise,
-  onHandover,
   onEdit,
   onApprove
 }: {
@@ -2567,36 +2577,12 @@ function MotionDetailModal({
   onAssign: () => void;
   onSubmit: () => void;
   onRevise: () => void;
-  onHandover: () => void;
   onEdit: () => void;
   onApprove?: () => Promise<void> | void;
 }) {
   const [copiedLink, setCopiedLink] = useState(false);
   const [commentCount, setCommentCount] = useState<number>(0);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
-  const initialAtts = (motionTask.attachments && motionTask.attachments.length > 0)
-    ? motionTask.attachments
-    : (motionTask.parentTask?.attachments || []);
-  const [taskAttachments, setTaskAttachments] = useState<TaskAttachment[]>(initialAtts);
-
-  useEffect(() => {
-    const atts = (motionTask.attachments && motionTask.attachments.length > 0)
-      ? motionTask.attachments
-      : (motionTask.parentTask?.attachments || []);
-    setTaskAttachments(atts);
-  }, [motionTask.attachments, motionTask.parentTask?.attachments]);
-
-  const handleDirectUpload = async (newAttachment: TaskAttachment): Promise<void> => {
-    await addTaskAttachment(motionTask.id, newAttachment);
-    setTaskAttachments(prev => [...prev, newAttachment]);
-    onRefresh();
-  };
-
-  const handleDirectDelete = async (attachmentId: string): Promise<void> => {
-    await removeTaskAttachment(motionTask.id, attachmentId);
-    setTaskAttachments(prev => prev.filter(a => a.id !== attachmentId));
-    onRefresh();
-  };
 
   const canEdit = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || !motionTask.parentTask;
   const canDeleteMotion = canUserDeleteMotionTask(user, motionTask);
@@ -2879,27 +2865,22 @@ function MotionDetailModal({
               </div>
             </div>
 
-            {/* Motion Brief & Catatan Khusus with Integrated Photo Attachment */}
+            {/* Motion Brief & Catatan Khusus */}
             <div className="p-2.5 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-primary)] space-y-1.5">
-              <RequestImageUpload
-                section="brief"
-                title="Motion Brief & Notes"
-                attachments={taskAttachments}
-                onChange={setTaskAttachments}
-                onDirectUpload={canEdit ? handleDirectUpload : undefined}
-                onDirectDelete={canEdit ? handleDirectDelete : undefined}
-                readOnly={!canEdit}
-                maxFiles={10}
-                headerExtra={
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-pink-400" />
+                  Motion Brief &amp; Notes
+                </span>
+                {motionTask.production_date && (
                   <span className="text-[10px] text-[var(--text-muted)] font-medium">
-                    {motionTask.production_date ? `Target: ${formatDisplayDate(motionTask.production_date)}` : ''}
+                    Target: {formatDisplayDate(motionTask.production_date)}
                   </span>
-                }
-              >
-                <p className="text-xs text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed m-0 font-normal max-h-24 overflow-y-auto custom-scrollbar pr-1 mt-1">
-                  {motionTask.notes || 'Tidak ada catatan brief khusus yang disertakan.'}
-                </p>
-              </RequestImageUpload>
+                )}
+              </div>
+              <p className="text-xs text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed m-0 font-normal max-h-24 overflow-y-auto custom-scrollbar pr-1 mt-1">
+                {motionTask.notes || 'Tidak ada catatan brief khusus yang disertakan.'}
+              </p>
               <div className="flex flex-wrap gap-1 pt-1 border-t border-[var(--border-secondary)]">
                 <span className="text-[9px] px-1.5 py-0.2 rounded bg-[var(--bg-tertiary)] border border-[var(--border-secondary)] text-[var(--text-secondary)]">
                   Pipeline: MOTION GRAPHIC
@@ -3184,17 +3165,6 @@ function MotionDetailModal({
                   <CheckCircle2 className="w-3.5 h-3.5" /> Approve Motion
                 </button>
               </>
-            )}
-
-            {/* Handover to Operator */}
-            {motionTask.status_motion === 'APPROVED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
-              <button 
-                onClick={onHandover} 
-                className="h-8 px-3 rounded-lg text-xs font-semibold btn-primary inline-flex items-center gap-1" 
-                style={{ background: 'var(--accent-cyan)' }}
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" /> Handover to Operator
-              </button>
             )}
           </div>
         </div>
@@ -4171,23 +4141,19 @@ function MotionFormModal({
             </div>
           </div>
 
-          {/* MOTION BRIEF & NOTES (WITH INTEGRATED PHOTO ATTACHMENT ICON) */}
+          {/* MOTION BRIEF & LINK REFERENSI */}
           <div className="p-3 rounded-lg space-y-2 bg-[var(--bg-tertiary)] border border-[var(--border-secondary)] mb-5">
-            <RequestImageUpload
-              section="brief"
-              title="Motion Brief & Notes"
-              attachments={formData.attachments || []}
-              onChange={atts => setFormData(prev => ({ ...prev, attachments: atts }))}
-              maxFiles={10}
-            >
-              <textarea
-                className="input w-full py-2 text-xs mt-1.5"
-                rows={3}
-                placeholder="Catatan brief motion, instruksi animasi, audio guidelines, atau link referensi..."
-                value={formData.notes}
-                onChange={e => setFormData({ ...formData, notes: e.target.value })}
-              />
-            </RequestImageUpload>
+            <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-pink-400" />
+              Motion Brief &amp; Link Referensi
+            </label>
+            <textarea
+              className="input w-full py-2 text-xs"
+              rows={3}
+              placeholder="Catatan brief motion, instruksi animasi, audio guidelines, atau link referensi (Google Drive, Figma, dll.)..."
+              value={formData.notes}
+              onChange={e => setFormData({ ...formData, notes: e.target.value })}
+            />
           </div>
           </div>
           

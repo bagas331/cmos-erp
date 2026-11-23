@@ -1,6 +1,18 @@
 import type { NextConfig } from "next";
 
+const rawTursoUrl = (process.env.TURSO_DATABASE_URL || "").trim();
+const rawTursoToken = (process.env.TURSO_AUTH_TOKEN || "").trim();
+const tursoEnabled =
+  Boolean(rawTursoUrl && rawTursoToken) &&
+  !rawTursoUrl.includes("-xxx.") &&
+  !rawTursoUrl.includes("your_") &&
+  !rawTursoToken.includes("your_") &&
+  rawTursoToken.length >= 16;
+
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_TURSO_ENABLED: tursoEnabled ? "true" : "false",
+  },
   async headers() {
     return [
       {

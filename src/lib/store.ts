@@ -536,9 +536,9 @@ export function getDashboardStats(
   let tasks = getAllTasksWithRelations();
   let motionTasks = getMotionTasks();
 
-  // Exclude archived tasks from operational stats
-  tasks = tasks.filter(t => !isTaskArchived(t));
-  motionTasks = motionTasks.filter(m => !isMotionArchived(m));
+  // Exclude non-completed archived tasks from operational stats (keep completed tasks so Completed/SLA metrics stay accurate)
+  tasks = tasks.filter(t => !isTaskArchived(t) || isTaskDone(t));
+  motionTasks = motionTasks.filter(m => !isMotionArchived(m) || isMotionDone(m));
 
   if (filterDateFrom && filterDateTo) {
     tasks = tasks.filter(t => {
@@ -3004,7 +3004,7 @@ export function getOperatorTaskItems(): OperatorTaskItem[] {
     let operatorStatus: OperatorTaskStatus = 'READY';
     if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
       operatorStatus = rawStatus;
-    } else if (t.status_design === 'TASK_CLOSED' && t.operator_id) {
+    } else if (t.used_at || t.used_by) {
       operatorStatus = 'USED';
     }
 
@@ -3059,7 +3059,7 @@ export function getOperatorTaskItems(): OperatorTaskItem[] {
     let operatorStatus: OperatorTaskStatus = 'READY';
     if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
       operatorStatus = rawStatus;
-    } else if (mt.status_motion === 'COMPLETED' && mt.operator_id) {
+    } else if (mt.used_at || mt.used_by) {
       operatorStatus = 'USED';
     }
 
