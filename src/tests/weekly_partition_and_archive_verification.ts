@@ -280,8 +280,8 @@ assert(
   'DESIGNER lain yang bukan PIC task ditolak hak restore-nya'
 );
 assert(
-  canUserRestoreTask('OPERATOR', 'u-op-sam', archivedT1!) === false,
-  'OPERATOR ditolak hak restore-nya'
+  canUserRestoreTask('OPERATOR', 'u-op-sam', archivedT1!) === true,
+  'OPERATOR memiliki akses penuh untuk melakukan restore di pipeline'
 );
 
 // Execute restore as unauthorized user -> should fail

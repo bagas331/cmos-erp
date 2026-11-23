@@ -477,7 +477,7 @@ function MotionPageContent() {
     let list = motionTasks.filter(mt => (mt.is_archived === true || mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED' || Boolean((mt as any).operator_id) || Boolean(mt.operator_status)) && (!mt.restored_at || mt.is_archived === true));
     
     // Role-Based Access Control
-    if (!['ADMIN', 'TEAM_LEAD'].includes(user.role_name)) {
+    if (!['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(user.role_name)) {
       list = list.filter(mt => {
         if (user.role_name === 'MOTION_PIC') return mt.motion_pic_id === user.id;
         if (user.role_name === 'REQUESTER') return mt.parentTask?.created_by === user.id;
@@ -765,13 +765,13 @@ function MotionPageContent() {
 
   const isReadOnly = useMemo(() => {
     if (!user) return true;
-    if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) return false;
+    if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) return false;
     return user.role_name !== 'MOTION_PIC';
   }, [user]);
 
   const canMoveMotionTask = (mt: EnrichedMotionTask) => {
     if (!user || isReadOnly) return false;
-    if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) return true;
+    if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) return true;
     if (user.role_name === 'MOTION_PIC' && (!mt.motion_pic_id || mt.motion_pic_id === user.id)) return true;
     if (user.role_name === 'REQUESTER' && mt.parentTask?.created_by === user.id) return true;
     return false;
@@ -832,7 +832,7 @@ function MotionPageContent() {
 
     // Weekly Column Drop: Reschedule due date to target week
     if (['W1', 'W2', 'W3', 'W4'].includes(targetCol)) {
-      if (!['ADMIN', 'TEAM_LEAD', 'MOTION_PIC', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+      if (!['ADMIN', 'TEAM_LEAD', 'MOTION_PIC', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
         alert('Hanya Admin, Team Lead, Requester, Strategic PIC, atau Motion Designer yang dapat mengubah jadwal mingguan.');
         return;
       }
@@ -873,7 +873,7 @@ function MotionPageContent() {
 
     try {
       if (targetStatus === 'QUEUED') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat mengembalikan status ke Queued.');
           return;
         }
@@ -883,31 +883,31 @@ function MotionPageContent() {
           setShowAssign(mt.id, 'IN_PROGRESS');
           return;
         }
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && mt.motion_pic_id !== user.id) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && mt.motion_pic_id !== user.id) {
           alert('Hanya Motion Designer yang ditugaskan, Requester, Strategic PIC, atau Lead yang dapat memulai pengerjaan motion.');
           return;
         }
         await handleStatusChange(mt.id, 'IN_PROGRESS');
       } else if (targetStatus === 'SUBMITTED') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && mt.motion_pic_id !== user.id) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && mt.motion_pic_id !== user.id) {
           alert('Hanya Motion Designer yang ditugaskan, Requester, Strategic PIC, atau Lead yang dapat men-submit hasil motion.');
           return;
         }
         setShowSubmitModal({ taskId: mt.id, targetAfterSubmit: null });
       } else if (targetStatus === 'REVISION') {
-        if (!['ADMIN', 'TEAM_LEAD', 'STRATEGIC_PIC', 'REQUESTER'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'STRATEGIC_PIC', 'REQUESTER', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Requester, Strategic PIC, Team Lead, atau Admin yang dapat meminta revisi motion.');
           return;
         }
         setShowRevisionModal(mt.id);
       } else if (targetStatus === 'APPROVED') {
-        if (!['ADMIN', 'TEAM_LEAD', 'STRATEGIC_PIC', 'REQUESTER'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'STRATEGIC_PIC', 'REQUESTER', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Requester, Strategic PIC, Team Lead, atau Admin yang dapat menyetujui motion.');
           return;
         }
         await handleStatusChange(mt.id, 'APPROVED');
       } else if (targetStatus === 'COMPLETED') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat menyelesaikan task ini.');
           return;
         }
@@ -1226,7 +1226,7 @@ function MotionPageContent() {
               </button>
 
               {/* Create Request Button */}
-              {['ADMIN', 'TEAM_LEAD', 'MOTION_PIC', 'REQUESTER'].includes(user.role_name) && (
+              {['ADMIN', 'TEAM_LEAD', 'MOTION_PIC', 'REQUESTER', 'OPERATOR'].includes(user.role_name) && (
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(true)}
@@ -2584,7 +2584,7 @@ function MotionDetailModal({
   const [commentCount, setCommentCount] = useState<number>(0);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
 
-  const canEdit = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || !motionTask.parentTask;
+  const canEdit = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || !motionTask.parentTask;
   const canDeleteMotion = canUserDeleteMotionTask(user, motionTask);
   const [isDeleting, setIsDeleting] = useState(false);
   const clientName = motionTask.parentTask?.client_name || allClients.find(c => c.id === motionTask.client_id)?.name || 'Unknown Client';
@@ -3063,7 +3063,7 @@ function MotionDetailModal({
               </button>
             )}
             {/* ROLLBACK BUTTON */}
-            {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && motionTask.status_motion !== 'QUEUED' && (
+            {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && motionTask.status_motion !== 'QUEUED' && (
               <button 
                 onClick={async () => { 
                   let prevStatus: MotionStatus | null = null;
@@ -3094,7 +3094,7 @@ function MotionDetailModal({
           {/* RIGHT SIDE: Primary Flow Actions */}
           <div className="flex flex-wrap items-center gap-1.5 justify-end">
             {/* Assign PIC */}
-            {motionTask.status_motion === 'QUEUED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+            {motionTask.status_motion === 'QUEUED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
               <button 
                 onClick={onAssign} 
                 className="h-8 px-3 rounded-lg text-xs font-semibold btn-primary inline-flex items-center gap-1"
@@ -3104,7 +3104,7 @@ function MotionDetailModal({
             )}
 
             {/* Start Work */}
-            {motionTask.status_motion === 'QUEUED' && motionTask.motion_pic_id && (motionTask.motion_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+            {motionTask.status_motion === 'QUEUED' && motionTask.motion_pic_id && (motionTask.motion_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
               <button 
                 onClick={async () => { 
                   try {
@@ -3124,7 +3124,7 @@ function MotionDetailModal({
             )}
 
             {/* Submit Render */}
-            {(motionTask.status_motion === 'IN_PROGRESS' || motionTask.status_motion === 'REVISION') && (motionTask.motion_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+            {(motionTask.status_motion === 'IN_PROGRESS' || motionTask.status_motion === 'REVISION') && (motionTask.motion_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
               <button 
                 onClick={onSubmit} 
                 className="h-8 px-3 rounded-lg text-xs font-semibold btn-primary inline-flex items-center gap-1" 
@@ -3135,7 +3135,7 @@ function MotionDetailModal({
             )}
 
             {/* Revision & Approval */}
-            {motionTask.status_motion === 'SUBMITTED' && ['ADMIN', 'TEAM_LEAD', 'STRATEGIC_PIC', 'REQUESTER'].includes(user.role_name) && (
+            {motionTask.status_motion === 'SUBMITTED' && ['ADMIN', 'TEAM_LEAD', 'STRATEGIC_PIC', 'REQUESTER', 'OPERATOR'].includes(user.role_name) && (
               <>
                 <button 
                   onClick={onRevise} 

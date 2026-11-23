@@ -1394,7 +1394,7 @@ export function editTask(taskId: string, input: CreateTaskInput, editedBy: strin
 
   // Backend permission validation
   if (userRole) {
-    const isLeadOrAdmin = ['ADMIN', 'TEAM_LEAD'].includes(userRole);
+    const isLeadOrAdmin = ['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(userRole);
     const isCreatorRequester = userRole === 'REQUESTER' && task.created_by === editedBy;
     const isAssignedStratPic = userRole === 'STRATEGIC_PIC' && (
       task.strat_pic_id === editedBy ||
@@ -1651,13 +1651,13 @@ export function updateStratStatus(
   // Authorization checks
   if (newStatus === 'IN_PROGRESS') {
     const isAssigned = task.strat_pic_id === userId || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(userId));
-    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || isAssigned);
+    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || isAssigned);
     if (!isAuthorized) {
       throw new Error('Hanya Strategic PIC yang ditugaskan, Lead/Admin, atau AE yang dapat memulai pengerjaan strategi.');
     }
   } else if (newStatus === 'APPROVED') {
     const isAssigned = task.strat_pic_id === userId || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(userId));
-    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === userId) || (user.role_name === 'STRATEGIC_PIC' && isAssigned));
+    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === userId) || (user.role_name === 'STRATEGIC_PIC' && isAssigned));
     if (!isAuthorized) {
       throw new Error(`User ${userId} tidak memiliki izin untuk menyetujui strategic concept.`);
     }
@@ -1864,7 +1864,7 @@ export function handoverStrategicTaskToGD(
 
   const task = tasks[idx];
   const user = getUserById(userId);
-  if (user && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+  if (user && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
     const isAssignedStrat = task.strat_pic_id === userId || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(userId));
     if (!isAssignedStrat) {
       throw new Error('Anda tidak memiliki izin untuk mengalihkan task ke Graphic Design.');
@@ -2040,7 +2040,7 @@ export function submitStrategicConcept(taskId: string, input: SubmitStrategicInp
 
   // Authorization check: only assigned Strategic PIC or Lead/Admin/AE can submit
   const isAssigned = task.strat_pic_id === userId || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(userId));
-  const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || isAssigned);
+  const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || isAssigned);
   if (!isAuthorized) {
     throw new Error('Hanya Strategic PIC yang ditugaskan atau Lead/Admin/AE yang dapat submit hasil Strategic.');
   }
@@ -2109,7 +2109,7 @@ export function updateTaskStatus(taskId: string, newStatus: DesignStatus, userId
 
   // Authorization check for design approval
   if (newStatus === 'DESIGN_APPROVED') {
-    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === userId));
+    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === userId));
     if (!isAuthorized) {
       console.warn(`User ${userId} does not have authority to approve design.`);
       return;
@@ -2225,7 +2225,7 @@ export function requestRevision(taskId: string, input: RevisionInput, requestedB
   const user = getUserById(requestedBy);
 
   if (input.stage === 'STRATEGIC') {
-    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === requestedBy));
+    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === requestedBy));
     if (!isAuthorized) {
       throw new Error('Hanya Requester, Strategic, Team Lead, atau Admin yang dapat meminta revisi Strategic.');
     }
@@ -2356,7 +2356,7 @@ export function forwardTaskToMotion(taskId: string, userId: string): void {
   }
 
   const actor = getUserById(userId);
-  if (!actor || !['ADMIN', 'TEAM_LEAD', 'DESIGNER', 'REQUESTER', 'STRATEGIC_PIC'].includes(actor.role_name)) {
+  if (!actor || !['ADMIN', 'TEAM_LEAD', 'DESIGNER', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(actor.role_name)) {
     throw new Error('Anda tidak memiliki izin untuk meneruskan request ke Motion.');
   }
 

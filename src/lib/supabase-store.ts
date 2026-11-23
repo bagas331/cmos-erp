@@ -2046,7 +2046,7 @@ export async function updateStratStatus(
       }
     }
     const isAssigned = currentTask.strat_pic_id === userId || stratPicIds.includes(userId);
-    const isAuthorized = effectiveRole && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(effectiveRole) || isAssigned);
+    const isAuthorized = effectiveRole && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(effectiveRole) || isAssigned);
     if (!isAuthorized) {
       throw new Error('Hanya Strategic PIC yang ditugaskan, Lead/Admin, atau AE yang dapat memulai pengerjaan strategi.');
     }
@@ -2060,7 +2060,7 @@ export async function updateStratStatus(
       }
     }
     const isAssigned = currentTask.strat_pic_id === userId || stratPicIds.includes(userId);
-    const isAuthorized = effectiveRole && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(effectiveRole) || (effectiveRole === 'REQUESTER' && currentTask.created_by === userId) || (effectiveRole === 'STRATEGIC_PIC' && isAssigned));
+    const isAuthorized = effectiveRole && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(effectiveRole) || (effectiveRole === 'REQUESTER' && currentTask.created_by === userId) || (effectiveRole === 'STRATEGIC_PIC' && isAssigned));
     if (!isAuthorized) {
       throw new Error(`User ${userId} tidak memiliki izin untuk menyetujui strategic concept.`);
     }
@@ -2271,7 +2271,7 @@ export async function handoverStrategicTaskToGD(
   const localUser = localStore.getUserById(userId);
   const effectiveRole = user?.role_name || localUser?.role_name;
 
-  if (effectiveRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(effectiveRole)) {
+  if (effectiveRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(effectiveRole)) {
     const rawNotes = stratTask.notes || '';
     let stratPicIds: string[] = [];
     if (rawNotes.includes('[STRAT_PICS:')) {
@@ -2518,7 +2518,7 @@ export async function submitStrategicConcept(taskId: string, input: SubmitStrate
   }
 
   const isAssigned = currentTask.strat_pic_id === userId || stratPicIds.includes(userId);
-  const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || isAssigned);
+  const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || isAssigned);
   if (!isAuthorized) {
     throw new Error('Hanya Strategic PIC yang ditugaskan atau Lead/Admin/AE yang dapat submit hasil Strategic.');
   }
@@ -2618,7 +2618,7 @@ export async function updateTaskStatus(taskId: string, newStatus: DesignStatus, 
   // Authorization check for design approval
   if (newStatus === 'DESIGN_APPROVED') {
     const { data: user } = await supabase.from('users').select('role_id, role_name').eq('id', userId).single();
-    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && currentTask.created_by === userId));
+    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && currentTask.created_by === userId));
     if (!isAuthorized) {
       console.warn(`User ${userId} does not have authority to approve design.`);
       return;
@@ -2771,7 +2771,7 @@ export async function requestRevision(taskId: string, input: RevisionInput, perf
   const { data: user } = await supabase.from('users').select('id, full_name, role_name').eq('id', performedBy).single();
 
   if (input.stage === 'STRATEGIC') {
-    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && t.created_by === performedBy));
+    const isAuthorized = user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && t.created_by === performedBy));
     if (!isAuthorized) {
       throw new Error('Hanya Requester, Strategic, Team Lead, atau Admin yang dapat meminta revisi Strategic.');
     }
@@ -2974,7 +2974,7 @@ async function forwardTaskToMotionInternal(taskId: string, performedBy: string):
   if (motionLookupError) throw motionLookupError;
 
   const effectiveRole = actor?.role_name || localStore.getUserById(performedBy)?.role_name;
-  if (!effectiveRole || !['ADMIN', 'TEAM_LEAD', 'DESIGNER', 'REQUESTER', 'STRATEGIC_PIC'].includes(effectiveRole)) {
+  if (!effectiveRole || !['ADMIN', 'TEAM_LEAD', 'DESIGNER', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(effectiveRole)) {
     throw new Error('Anda tidak memiliki izin untuk meneruskan request ke Motion.');
   }
 
@@ -3101,7 +3101,7 @@ export async function editTask(taskId: string, input: Partial<CreateTaskInput>, 
 
   // Backend authorization validation
   if (userRole) {
-    const isLeadOrAdmin = ['ADMIN', 'TEAM_LEAD'].includes(userRole);
+    const isLeadOrAdmin = ['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(userRole);
     const isCreatorRequester = userRole === 'REQUESTER' && currentTask.created_by === updatedBy;
     const isAssignedStratPic = userRole === 'STRATEGIC_PIC' && (
       currentTask.strat_pic_id === updatedBy ||
@@ -5205,7 +5205,7 @@ export async function restoreMotionTask(motionTaskId: string, userId: string, us
     const { data: dbMotion, error: fetchErr } = await supabase.from('motion_tasks').select('*').eq('id', motionTaskId).maybeSingle();
     if (!fetchErr && dbMotion) {
       targetMotion = dbMotion;
-      if (dbMotion.task_id && !['ADMIN', 'TEAM_LEAD'].includes(user.role_name)) {
+      if (dbMotion.task_id && !['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(user.role_name)) {
         const { data: parentTask } = await supabase.from('tasks').select('*').eq('id', dbMotion.task_id).maybeSingle();
         if (parentTask) {
           targetMotion = { ...dbMotion, parentTask };

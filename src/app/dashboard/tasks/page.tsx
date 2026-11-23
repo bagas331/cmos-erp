@@ -347,7 +347,7 @@ function TasksPageContent() {
 
   const canMoveTask = useCallback((t: TaskWithRelations) => {
     if (!user) return false;
-    if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) return true;
+    if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) return true;
     if (activePipeline === 'STRATEGIC') {
       if (t.status_strat === 'APPROVED') return false;
       if (user.role_name === 'STRATEGIC_PIC' && (t.strat_pic_id === user.id || t.strat_pic_ids?.includes(user.id))) return true;
@@ -401,7 +401,7 @@ function TasksPageContent() {
     if (!user) return;
     if (isApprovingStrategic) return;
     const isAssigned = task.strat_pic_id === user.id || (task.strat_pic_ids && task.strat_pic_ids.includes(user.id));
-    if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && !isAssigned) {
+    if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && !isAssigned) {
       alert('Hanya Requester, Strategic PIC yang ditugaskan, Team Lead, atau Admin yang dapat menyetujui Strategic Concept.');
       return;
     }
@@ -454,7 +454,7 @@ function TasksPageContent() {
         }
 
         if (normalizedTarget === 'PENDING') {
-          if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+          if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
             alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat mengembalikan status ke Brief In.');
             return;
           }
@@ -462,7 +462,7 @@ function TasksPageContent() {
           refreshTasks();
         } else if (normalizedTarget === 'IN_PROGRESS') {
           const isAssigned = task.strat_pic_id === user.id || (task.strat_pic_ids && task.strat_pic_ids.includes(user.id));
-          if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && !isAssigned) {
+          if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && !isAssigned) {
             alert('Hanya Strategic PIC, Requester, atau Lead yang dapat memulai pengerjaan strategi.');
             return;
           }
@@ -470,7 +470,7 @@ function TasksPageContent() {
           refreshTasks();
         } else if (normalizedTarget === 'REVIEW') {
           const isAssigned = task.strat_pic_id === user.id || (task.strat_pic_ids && task.strat_pic_ids.includes(user.id));
-          if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && !isAssigned) {
+          if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && !isAssigned) {
             alert('Hanya Strategic PIC, Requester, atau Lead yang dapat men-submit deck strategi.');
             return;
           }
@@ -482,7 +482,7 @@ function TasksPageContent() {
           setShowStratSubmitModal({ taskId: task.id, targetAfterSubmit: null });
           return;
         } else if (normalizedTarget === 'REVISION') {
-          const isLeadOrAdmin = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name);
+          const isLeadOrAdmin = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name);
           const isCreatorRequester = user.role_name === 'REQUESTER' && task.created_by === user.id;
           if (!isLeadOrAdmin && !isCreatorRequester) {
             alert('Hanya Requester, Strategic PIC, Team Lead, atau Admin yang dapat meminta revisi konsep strategis.');
@@ -498,7 +498,7 @@ function TasksPageContent() {
 
       // Weekly Column Drop (GD E-Commerce W1-W4): Reschedule due date to target week
       if (['W1', 'W2', 'W3', 'W4'].includes(targetStatus)) {
-        if (!['ADMIN', 'TEAM_LEAD', 'DESIGNER', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'DESIGNER', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Admin, Team Lead, Requester, Strategic PIC, atau Designer yang dapat mengubah jadwal mingguan.');
           return;
         }
@@ -539,14 +539,14 @@ function TasksPageContent() {
       }
 
       if (targetDesignStatus === 'DESIGN_UNASSIGNED') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat memindahkan tiket ke Unassigned.');
           return;
         }
         await updateTaskStatus(task.id, 'DESIGN_UNASSIGNED', user.id);
         refreshTasks();
       } else if (targetDesignStatus === 'DESIGN_ASSIGNED') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat menetapkan PIC Desainer.');
           return;
         }
@@ -557,20 +557,20 @@ function TasksPageContent() {
           refreshTasks();
         }
       } else if (targetDesignStatus === 'DESIGN_IN_PROGRESS') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && task.design_pic_id !== user.id) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && task.design_pic_id !== user.id) {
           alert('Hanya desainer yang ditugaskan, Requester, Strategic PIC, atau Lead yang dapat memulai pengerjaan desain.');
           return;
         }
         await updateTaskStatus(task.id, 'DESIGN_IN_PROGRESS', user.id);
         refreshTasks();
       } else if (targetDesignStatus === 'DESIGN_SUBMITTED') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && task.design_pic_id !== user.id) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && task.design_pic_id !== user.id) {
           alert('Hanya desainer yang ditugaskan, Requester, Strategic PIC, atau Lead yang dapat men-submit hasil desain.');
           return;
         }
         setShowSubmitModal({ taskId: task.id, targetAfterSubmit: null });
       } else if (targetDesignStatus === 'DESIGN_REVISION') {
-        const isLeadOrAdmin = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name);
+        const isLeadOrAdmin = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name);
         const isCreatorRequester = user.role_name === 'REQUESTER' && task.created_by === user.id;
         if (!isLeadOrAdmin && !isCreatorRequester) {
           alert('Hanya Requester, Strategic PIC, Team Lead, atau Admin yang dapat meminta revisi desain.');
@@ -578,21 +578,21 @@ function TasksPageContent() {
         }
         setShowRevisionModal({ taskId: task.id, stage: 'DESIGN' });
       } else if (targetDesignStatus === 'DESIGN_APPROVED') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Requester, Strategic PIC, Team Lead, atau Admin yang dapat menyetujui desain.');
           return;
         }
         await updateTaskStatus(task.id, 'DESIGN_APPROVED', user.id);
         refreshTasks();
       } else if (targetDesignStatus === 'STRAT_PENDING') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat memindahkan ke Strategic Pending.');
           return;
         }
         await updateTaskStatus(task.id, 'STRAT_PENDING', user.id);
         refreshTasks();
       } else if (targetDesignStatus === 'TASK_CLOSED') {
-        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) {
+        if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat menutup tiket.');
           return;
         }
@@ -707,7 +707,7 @@ function TasksPageContent() {
 
   const isReadOnly = useMemo(() => {
     if (!user) return true;
-    if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) return false;
+    if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) return false;
     if (activePipeline === 'STRATEGIC') {
       return !['STRATEGIC_PIC', 'REQUESTER'].includes(user.role_name);
     }
@@ -986,7 +986,7 @@ function TasksPageContent() {
     });
     
     // Role-Based Access Control
-    if (!['ADMIN', 'TEAM_LEAD'].includes(user.role_name)) {
+    if (!['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(user.role_name)) {
       list = list.filter(t => {
         if (user.role_name === 'REQUESTER') return t.created_by === user.id;
         if (user.role_name === 'DESIGNER') return t.design_pic_id === user.id;
@@ -1417,7 +1417,7 @@ function TasksPageContent() {
           )}
 
           {/* New Task Button (Only in Active Pipeline view) */}
-          {mainTab === 'active' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+          {mainTab === 'active' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
             <button
               type="button"
               onClick={() => setShowCreateModal(true)}
@@ -1983,7 +1983,7 @@ function TasksPageContent() {
                       </td>
                       <td>
                         <div className="flex items-center gap-1">
-                          {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id) ? (
+                          {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id) ? (
                             <button onClick={() => setShowEditModal(task.id)} className="btn-ghost text-xs py-1 px-2" title="Edit Request">
                               <Edit3 className="w-3 h-3" /> Edit
                             </button>
@@ -1997,20 +1997,20 @@ function TasksPageContent() {
                               <Trash2 className="w-3 h-3" /> Hapus
                             </button>
                           )}
-                          {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+                          {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
                             <button onClick={() => setShowAssignModal(task.id)} className="btn-ghost text-xs py-1 px-2 text-blue-400 font-medium">
                               {!task.strat_pic_id ? 'Assign Strat' : 'Assign / Reassign PIC'}
                             </button>
                           )}
-                          {task.status_strat === 'PENDING' && (task.strat_pic_id || (task.strat_pic_ids && task.strat_pic_ids.length > 0)) && (task.strat_pic_id === user.id || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(user.id)) || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                          {task.status_strat === 'PENDING' && (task.strat_pic_id || (task.strat_pic_ids && task.strat_pic_ids.length > 0)) && (task.strat_pic_id === user.id || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(user.id)) || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                             <button onClick={async () => { await updateStratStatus(task.id, 'IN_PROGRESS', user.id); refreshTasks(); }} className="btn-ghost text-xs py-1 px-2 text-cyan-400">Start</button>
                           )}
-                          {(task.status_strat === 'IN_PROGRESS' || task.status_strat === 'REVISION') && (task.strat_pic_id === user.id || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(user.id)) || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                          {(task.status_strat === 'IN_PROGRESS' || task.status_strat === 'REVISION') && (task.strat_pic_id === user.id || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(user.id)) || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                             <button onClick={() => setShowStratSubmitModal(task.id)} className="btn-ghost text-xs py-1 px-2 text-emerald-400">
                               {task.status_strat === 'REVISION' ? 'Resubmit Deck' : 'Submit Deck'}
                             </button>
                           )}
-                          {task.status_strat === 'REVIEW' && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id)) && (
+                          {task.status_strat === 'REVIEW' && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id)) && (
                             <button onClick={async () => {
                               try {
                                 await updateStratStatus(task.id, 'APPROVED', user.id);
@@ -2090,7 +2090,7 @@ function TasksPageContent() {
                       <td className="text-sm text-[var(--text-secondary)]">{formatDisplayDate(task.due_date)}</td>
                       <td>
                         <div className="flex items-center gap-1">
-                          {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id) ? (
+                          {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id) ? (
                             <button onClick={() => setShowEditModal(task.id)} className="btn-ghost text-xs py-1 px-2" title="Edit Request">
                               <Edit3 className="w-3 h-3" /> Edit
                             </button>
@@ -2104,20 +2104,20 @@ function TasksPageContent() {
                               <Trash2 className="w-3 h-3" /> Hapus
                             </button>
                           )}
-                          {task.status_design === 'DESIGN_UNASSIGNED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+                          {task.status_design === 'DESIGN_UNASSIGNED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
                             <button onClick={() => setShowAssignModal(task.id)} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-blue)' }}>{task.design_pic_id ? 'Confirm' : 'Assign'}</button>
                           )}
-                          {task.status_design === 'DESIGN_ASSIGNED' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                          {task.status_design === 'DESIGN_ASSIGNED' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                             <button onClick={async () => { await updateTaskStatus(task.id, 'DESIGN_IN_PROGRESS', user.id); refreshTasks(); }} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-cyan)' }}>
                               <Play className="w-3 h-3" /> Start
                             </button>
                           )}
-                          {task.status_design === 'DESIGN_IN_PROGRESS' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                          {task.status_design === 'DESIGN_IN_PROGRESS' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                             <button onClick={() => setShowSubmitModal(task.id)} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-emerald)' }}>
                               <Send className="w-3 h-3" /> Submit
                             </button>
                           )}
-                          {task.status_design === 'DESIGN_SUBMITTED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+                          {task.status_design === 'DESIGN_SUBMITTED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
                             <>
                               <button onClick={async () => { await updateTaskStatus(task.id, 'DESIGN_APPROVED', user.id); refreshTasks(); }} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-emerald)' }}>
                                 <CheckCircle2 className="w-3 h-3" /> Approve
@@ -2127,7 +2127,7 @@ function TasksPageContent() {
                               </button>
                             </>
                           )}
-                          {task.status_design === 'DESIGN_REVISION' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                          {task.status_design === 'DESIGN_REVISION' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                             <button onClick={() => setShowSubmitModal(task.id)} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-emerald)' }}>
                               <Send className="w-3 h-3" /> Re-submit
                             </button>
@@ -2187,7 +2187,7 @@ function TasksPageContent() {
                       <td className="text-sm text-[var(--text-secondary)]">{formatDisplayDate(task.due_date)}</td>
                       <td>
                         <div className="flex items-center gap-1">
-                          {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id) ? (
+                          {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id) ? (
                             <button onClick={() => setShowEditModal(task.id)} className="btn-ghost text-xs py-1 px-2" title="Edit Request">
                               <Edit3 className="w-3 h-3" /> Edit
                             </button>
@@ -2201,20 +2201,20 @@ function TasksPageContent() {
                               <Trash2 className="w-3 h-3" /> Hapus
                             </button>
                           )}
-                          {task.status_design === 'DESIGN_UNASSIGNED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+                          {task.status_design === 'DESIGN_UNASSIGNED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
                             <button onClick={() => setShowAssignModal(task.id)} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-blue)' }}>{task.design_pic_id ? 'Confirm' : 'Assign'}</button>
                           )}
-                          {task.status_design === 'DESIGN_ASSIGNED' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                          {task.status_design === 'DESIGN_ASSIGNED' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                             <button onClick={async () => { await updateTaskStatus(task.id, 'DESIGN_IN_PROGRESS', user.id); refreshTasks(); }} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-cyan)' }}>
                               <Play className="w-3 h-3" /> Start
                             </button>
                           )}
-                          {task.status_design === 'DESIGN_IN_PROGRESS' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                          {task.status_design === 'DESIGN_IN_PROGRESS' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                             <button onClick={() => setShowSubmitModal(task.id)} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-emerald)' }}>
                               <Send className="w-3 h-3" /> Submit
                             </button>
                           )}
-                          {task.status_design === 'DESIGN_SUBMITTED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+                          {task.status_design === 'DESIGN_SUBMITTED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
                             <>
                               <button onClick={async () => { await updateTaskStatus(task.id, 'DESIGN_APPROVED', user.id); refreshTasks(); }} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-emerald)' }}>
                                 <CheckCircle2 className="w-3 h-3" /> Approve
@@ -2224,7 +2224,7 @@ function TasksPageContent() {
                               </button>
                             </>
                           )}
-                          {task.status_design === 'DESIGN_REVISION' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                          {task.status_design === 'DESIGN_REVISION' && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                             <button onClick={() => setShowSubmitModal(task.id)} className="btn-ghost text-xs py-1 px-2" style={{ color: 'var(--accent-emerald)' }}>
                               <Send className="w-3 h-3" /> Re-submit
                             </button>
@@ -3740,7 +3740,7 @@ function TaskFormModal({
           )}
 
           {/* NON-STRATEGIC EDIT MODE GD PIC SECTION */}
-          {!isStrategicPipeline && editTaskId && ['ADMIN', 'TEAM_LEAD'].includes(userRole || '') && (
+          {!isStrategicPipeline && editTaskId && ['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(userRole || '') && (
             <div className="p-3 rounded-lg space-y-2 bg-[var(--bg-tertiary)] border border-[var(--border-secondary)]">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -4673,12 +4673,12 @@ function TaskDetailModal({
 
   const effectiveMotionLink = task.motion_task?.link_motion || null;
 
-  const canEdit = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || 
+  const canEdit = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || 
     (user.role_name === 'REQUESTER' && task.created_by === user.id) ||
     (task.pipeline_type === 'STRATEGIC' && user.role_name === 'STRATEGIC_PIC' && (task.strat_pic_id === user.id || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(user.id))));
 
   const isUserStratPic = task.strat_pic_id === user.id || Boolean(task.strat_pic_ids && task.strat_pic_ids.includes(user.id));
-  const canManageStrat = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name);
+  const canManageStrat = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name);
 
   const pipelineLabel = task.pipeline_type === 'STRATEGIC' 
     ? 'STRATEGIC PIPELINE' 
@@ -5267,7 +5267,7 @@ function TaskDetailModal({
               </button>
             )}
             {/* ROLLBACK BUTTON */}
-            {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+            {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
               task.pipeline_type === 'STRATEGIC' ? (
                 task.status_strat !== 'PENDING' && (
                   <button 
@@ -5398,25 +5398,25 @@ function TaskDetailModal({
             {/* Design Workflow Actions (Strictly for design pipelines) */}
             {task.pipeline_type !== 'STRATEGIC' && (
               <>
-                {(task.status_design === 'DESIGN_UNASSIGNED' || !task.design_pic_id) && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+                {(task.status_design === 'DESIGN_UNASSIGNED' || !task.design_pic_id) && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
                   <button onClick={onAssign} className="h-8 px-3 rounded-lg text-xs font-semibold btn-primary inline-flex items-center gap-1">
                     <User className="w-3.5 h-3.5" /> Assign PIC
                   </button>
                 )}
                 
-                {(task.status_design === 'DESIGN_ASSIGNED' || task.status_design === 'STRAT_PENDING') && Boolean(task.design_pic_id) && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                {(task.status_design === 'DESIGN_ASSIGNED' || task.status_design === 'STRAT_PENDING') && Boolean(task.design_pic_id) && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                   <button onClick={async () => { await updateTaskStatus(task.id, 'DESIGN_IN_PROGRESS', user.id); onRefresh(); onClose(); }} className="h-8 px-3 rounded-lg text-xs font-semibold btn-primary inline-flex items-center gap-1" style={{ background: 'var(--accent-cyan)' }}>
                     <Play className="w-3.5 h-3.5" /> Start Work
                   </button>
                 )}
 
-                {(task.status_design === 'DESIGN_IN_PROGRESS' || task.status_design === 'DESIGN_REVISION') && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+                {(task.status_design === 'DESIGN_IN_PROGRESS' || task.status_design === 'DESIGN_REVISION') && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                   <button onClick={onSubmit} className="h-8 px-3 rounded-lg text-xs font-semibold btn-primary inline-flex items-center gap-1" style={{ background: 'var(--accent-emerald)' }}>
                     <Send className="w-3.5 h-3.5" /> Submit Output
                   </button>
                 )}
 
-                {task.status_design === 'DESIGN_SUBMITTED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+                {task.status_design === 'DESIGN_SUBMITTED' && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
                   <>
                     <button onClick={() => onRevise?.('DESIGN')} className="h-8 px-3 rounded-lg text-xs font-semibold btn-secondary text-amber-500 border-amber-500/30 hover:bg-amber-500/10 inline-flex items-center gap-1">
                       <RotateCcw className="w-3.5 h-3.5" /> Request Revision
@@ -5459,7 +5459,7 @@ function TaskDetailModal({
                       </button>
                     )}
 
-                    {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'DESIGNER'].includes(user.role_name) && (
+                    {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'DESIGNER', 'OPERATOR'].includes(user.role_name) && (
                       <button
                         onClick={async () => {
                           await updateTaskStatus(task.id, 'TASK_CLOSED', user.id);

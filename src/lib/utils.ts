@@ -816,8 +816,8 @@ export function canUserDeleteTask(
   }
 ): boolean {
   if (!user || !user.id || !user.role_name) return false;
-  // Admin, Team Lead, AE (Requester), and Strategic PIC can manage and delete any task
-  if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) return true;
+  // Admin, Team Lead, AE (Requester), Strategic PIC, and Operator can manage and delete any task
+  if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) return true;
   // Creator of the task can delete their task
   if (task.created_by && task.created_by === user.id) return true;
   // Strategic PIC can delete tasks in Strategic pipeline
@@ -840,7 +840,7 @@ export function canUserDeleteMotionTask(
   }
 ): boolean {
   if (!user || !user.id || !user.role_name) return false;
-  if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) return true;
+  if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) return true;
   if (motionTask.created_by && motionTask.created_by === user.id) return true;
   if (user.role_name === 'MOTION_PIC' && motionTask.motion_pic_id === user.id) return true;
   return false;

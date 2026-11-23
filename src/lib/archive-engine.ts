@@ -252,7 +252,7 @@ export function canUserRestoreTask(
   userId: string,
   task: CreativeTask | MotionTask
 ): boolean {
-  if (['ADMIN', 'TEAM_LEAD'].includes(userRole)) return true;
+  if (['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(userRole)) return true;
 
   if ('status_design' in task) {
     // CreativeTask

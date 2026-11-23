@@ -40,7 +40,7 @@ export async function GET(req: Request) {
     );
 
     // 3. Apply Role-Based Access Control (RBAC)
-    if (!['ADMIN', 'TEAM_LEAD'].includes(user.role_name)) {
+    if (!['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(user.role_name)) {
       approvedTasks = approvedTasks.filter(t => {
         if (user.role_name === 'REQUESTER') {
           return t.created_by === user.id;

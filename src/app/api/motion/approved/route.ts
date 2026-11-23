@@ -56,7 +56,7 @@ export async function GET(req: Request) {
     );
 
     // 3. Apply Role-Based Access Control (RBAC)
-    if (!['ADMIN', 'TEAM_LEAD'].includes(user.role_name)) {
+    if (!['ADMIN', 'TEAM_LEAD', 'OPERATOR'].includes(user.role_name)) {
       approvedMotionTasks = approvedMotionTasks.filter(mt => {
         if (user.role_name === 'MOTION_PIC') {
           return mt.motion_pic_id === user.id;

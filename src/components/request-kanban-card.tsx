@@ -156,7 +156,7 @@ export function RequestKanbanCard({
   const isStrategicTask = task.pipeline_type === 'STRATEGIC' || Boolean(task.requires_strategic_concept && task.status_strat !== 'NOT_REQUIRED');
   const canUserActOnStrat = Boolean(
     user && (
-      ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) ||
+      ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) ||
       isUserStratPic ||
       (user.role_name === 'REQUESTER' && task.created_by === user.id)
     )
@@ -171,13 +171,13 @@ export function RequestKanbanCard({
   const showStrategicHandoverAction = !isArchive && isStrategicPipeline && task.status_strat === 'APPROVED' && !isReadOnly && Boolean(onHandoverToGD);
 
   // Design assign action: strictly in design pipelines (NOT in Strategic pipeline)
-  const showAssignDesignAction = !isReadOnly && !isArchive && !isStrategicPipeline && task.pipeline_type !== 'STRATEGIC' && task.status_design === 'DESIGN_UNASSIGNED' && user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name);
+  const showAssignDesignAction = !isReadOnly && !isArchive && !isStrategicPipeline && task.pipeline_type !== 'STRATEGIC' && task.status_design === 'DESIGN_UNASSIGNED' && user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name);
 
   // Start work action: strictly in design pipelines (NOT in Strategic pipeline)
-  const showStartWorkAction = !isReadOnly && !isArchive && !isStrategicPipeline && task.pipeline_type !== 'STRATEGIC' && task.status_design === 'DESIGN_ASSIGNED' && user && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name));
+  const showStartWorkAction = !isReadOnly && !isArchive && !isStrategicPipeline && task.pipeline_type !== 'STRATEGIC' && task.status_design === 'DESIGN_ASSIGNED' && user && (task.design_pic_id === user.id || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name));
 
   // E-Commerce Handover to Operator & Archive action (in Weekly W1-W4 columns)
-  const isLeadOrAdminOrRequester = Boolean(user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'DESIGNER'].includes(user.role_name));
+  const isLeadOrAdminOrRequester = Boolean(user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'DESIGNER', 'OPERATOR'].includes(user.role_name));
   const showEcommerceApprovedActions = !isOperatorPipeline && !isArchive && !task.is_archived && currentPipeline === 'GD_NON_MOCKUP' && (task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED') && isLeadOrAdminOrRequester && (Boolean(onHandoverToOperator) || Boolean(onArchive));
 
   const hasAnyActions = !isOperatorPipeline && (showMotionAction || showStratActions || showStrategicHandoverAction || showAssignDesignAction || showStartWorkAction || showEcommerceApprovedActions);
@@ -556,7 +556,7 @@ export function RequestKanbanCard({
           {/* Strategic Workflow Actions */}
           {showStratActions && (
             <>
-              {!hasStratPic && user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) && (
+              {!hasStratPic && user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && (
                 <button
                   onClick={() => onAssignClick?.(task.id)}
                   className="btn-ghost text-[11px] py-1 px-2 text-blue-400 font-medium flex items-center gap-1"
@@ -564,7 +564,7 @@ export function RequestKanbanCard({
                   <User className="w-3 h-3" /> Assign Strat PIC
                 </button>
               )}
-              {task.status_strat === 'PENDING' && hasStratPic && user && (isUserStratPic || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+              {task.status_strat === 'PENDING' && hasStratPic && user && (isUserStratPic || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                 <button
                   onClick={() => onStratStart?.(task.id)}
                   className="btn-ghost text-[11px] py-1 px-2 text-cyan-400 font-medium flex items-center gap-1"
@@ -572,7 +572,7 @@ export function RequestKanbanCard({
                   <Play className="w-3 h-3" /> Start Strat
                 </button>
               )}
-              {(task.status_strat === 'IN_PROGRESS' || task.status_strat === 'REVISION') && user && (isUserStratPic || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name)) && (
+              {(task.status_strat === 'IN_PROGRESS' || task.status_strat === 'REVISION') && user && (isUserStratPic || ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) && (
                 <button
                   onClick={() => onStratSubmit?.(task.id)}
                   className="btn-ghost text-[11px] py-1 px-2 text-emerald-400 font-medium flex items-center gap-1"
@@ -580,7 +580,7 @@ export function RequestKanbanCard({
                   <Presentation className="w-3 h-3" /> {task.status_strat === 'REVISION' ? 'Resubmit Deck' : 'Submit Deck'}
                 </button>
               )}
-              {task.status_strat === 'REVIEW' && user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id)) && (
+              {task.status_strat === 'REVIEW' && user && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id)) && (
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <button
                     type="button"

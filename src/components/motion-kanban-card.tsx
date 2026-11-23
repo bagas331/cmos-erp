@@ -144,8 +144,8 @@ export function MotionKanbanCard({
   );
   const primaryBriefImage = briefAttachments[0];
   const isUserMotionPic = Boolean(user && mt.motion_pic_id === user.id);
-  const isLeadOrAdmin = Boolean(user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(user.role_name));
-  const isReviewer = Boolean(user && ['ADMIN', 'TEAM_LEAD', 'STRATEGIC_PIC', 'REQUESTER'].includes(user.role_name));
+  const isLeadOrAdmin = Boolean(user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name));
+  const isReviewer = Boolean(user && ['ADMIN', 'TEAM_LEAD', 'STRATEGIC_PIC', 'REQUESTER', 'OPERATOR'].includes(user.role_name));
 
   // Determine Undo prev status
   let prevUndoStatus: MotionStatus | null = null;

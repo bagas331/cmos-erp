@@ -141,7 +141,7 @@ export function qualifiesForMotionAutoHandover(task: {
  */
 export function canUserManagePipeline(pipeline: PipelineType, userRole?: RoleName): boolean {
   if (!userRole) return false;
-  if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(userRole)) return true;
+  if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(userRole)) return true;
 
   switch (pipeline) {
     case 'STRATEGIC':
@@ -165,7 +165,7 @@ export function validatePipelineTransition(
   userRole?: RoleName
 ): { allowed: boolean; reason?: string } {
   // Check role authorization
-  if (userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(userRole)) {
+  if (userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(userRole)) {
     const canManageTarget = targetPipeline === 'MOTION'
       ? userRole === 'DESIGNER'
       : canUserManagePipeline(targetPipeline, userRole);
@@ -215,7 +215,7 @@ export function validatePipelineTransition(
  */
 export function isUserReadOnlyForPipeline(pipeline: PipelineType, userRole?: RoleName): boolean {
   if (!userRole) return true;
-  if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(userRole)) return false;
+  if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(userRole)) return false;
   return !canUserManagePipeline(pipeline, userRole);
 }
 
@@ -336,7 +336,7 @@ export function validateStageTransition(
       case 'STRAT_PENDING':
       case 'PENDING':
         // Rollback to Brief In permitted for Admin, Team Lead, AE, or Strategic
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat mengembalikan status ke Brief In.' };
         }
         return { allowed: true };
@@ -350,7 +350,7 @@ export function validateStageTransition(
           return { allowed: true };
         }
         // Rollback from REVIEW/REVISION/APPROVED
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat mengembalikan status ke In Progress.' };
         }
         return { allowed: true };
@@ -369,7 +369,7 @@ export function validateStageTransition(
         ) {
           return { allowed: true };
         }
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat mengembalikan status ke Review.' };
         }
         return { allowed: true };
@@ -382,7 +382,7 @@ export function validateStageTransition(
             reason: 'Tahapan belum selesai: Request harus melalui tahap "In Progress" dan telah di-submit (Submit) dengan melampirkan deck konsep sebelum dapat diminta revisi.'
           };
         }
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat meminta revisi konsep strategis.' };
         }
         return { allowed: true };
@@ -414,13 +414,13 @@ export function validateStageTransition(
   if (pipeline === 'GD_MOCKUP' || pipeline === 'GD_NON_MOCKUP') {
     switch (targetStatus) {
       case 'DESIGN_UNASSIGNED':
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat memindahkan tiket ke Unassigned.' };
         }
         return { allowed: true };
 
       case 'DESIGN_ASSIGNED':
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat menetapkan PIC Desainer.' };
         }
         return { allowed: true };
@@ -436,7 +436,7 @@ export function validateStageTransition(
           return { allowed: true };
         }
         // Rollback from SUBMITTED or APPROVED
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat mengembalikan status ke In Progress.' };
         }
         return { allowed: true };
@@ -452,7 +452,7 @@ export function validateStageTransition(
           return { allowed: true };
         }
         // Rollback from APPROVED
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat mengembalikan status ke Submitted.' };
         }
         return { allowed: true };
@@ -488,7 +488,7 @@ export function validateStageTransition(
         return { allowed: true };
 
       case 'STRAT_PENDING':
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat memindahkan ke Strategic Pending.' };
         }
         return { allowed: true };
@@ -502,7 +502,7 @@ export function validateStageTransition(
   if (pipeline === 'MOTION') {
     switch (targetStatus) {
       case 'QUEUED':
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat mengembalikan status ke Queued.' };
         }
         return { allowed: true };
@@ -521,7 +521,7 @@ export function validateStageTransition(
           return { allowed: true };
         }
         // Rollback from SUBMITTED, APPROVED, COMPLETED
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat mengembalikan status ke In Progress.' };
         }
         return { allowed: true };
@@ -536,7 +536,7 @@ export function validateStageTransition(
         if (currentStatus === 'IN_PROGRESS' || currentStatus === 'REVISION') {
           return { allowed: true };
         }
-        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC'].includes(context.userRole)) {
+        if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
           return { allowed: false, reason: 'Hanya Admin, Team Lead, AE, atau Strategic yang dapat mengembalikan status ke Submitted.' };
         }
         return { allowed: true };
