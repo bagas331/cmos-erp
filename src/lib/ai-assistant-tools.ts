@@ -11,7 +11,10 @@ import {
   getContentTypes,
   getHolidays,
   getWeeklyIssues,
+  unpackRevisionData,
+  unpackCommentData,
 } from '@/lib/supabase-store';
+import { executeTursoQuery } from '@/lib/turso';
 import {
   isTaskActive,
   isTaskArchived,
@@ -259,6 +262,119 @@ export const AI_TOOL_DECLARATIONS: GeminiFunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'query_task_revisions',
+    description:
+      'Query revision history (task_revisions) across Strategic, Graphic Design, and Motion pipelines (read-only), including revision reasons, notes, stage, revision count, and historical asset link snapshots.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        stage: {
+          type: 'STRING',
+          description: 'Filter by revision stage: STRAT, DESIGN, or MOTION.',
+          enum: ['STRAT', 'DESIGN', 'MOTION'],
+        },
+        task_code: {
+          type: 'STRING',
+          description: 'Optional partial or exact task_code (e.g. REQ-2026-0001).',
+        },
+        reason_category: {
+          type: 'STRING',
+          description: 'Optional partial match on revision reason category.',
+        },
+        search: {
+          type: 'STRING',
+          description: 'Keyword search across revision notes, asset name, or requester.',
+        },
+        limit: {
+          type: 'NUMBER',
+          description: 'Maximum rows to return (default 40, max 100).',
+        },
+      },
+    },
+  },
+  {
+    name: 'query_task_comments',
+    description:
+      'Query task and motion discussion comments (task_comments and comments) read-only. Great for finding feedback, chat history, mentions, or questions on specific requests.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        task_code: {
+          type: 'STRING',
+          description: 'Optional partial or exact task_code (e.g. REQ-2026-0001).',
+        },
+        author_name: {
+          type: 'STRING',
+          description: 'Optional partial match on comment author name.',
+        },
+        search: {
+          type: 'STRING',
+          description: 'Keyword search inside comment content or attachment file names.',
+        },
+        limit: {
+          type: 'NUMBER',
+          description: 'Maximum rows to return (default 40, max 100).',
+        },
+      },
+    },
+  },
+  {
+    name: 'query_audit_logs',
+    description:
+      'Query system activity & audit trail logs (audit_logs) read-only: status transitions, task creation, assignments, approvals, restorations, deletions, and who performed them.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        entity_name: {
+          type: 'STRING',
+          description: 'Optional entity filter (e.g. creative_tasks, motion_tasks, users, clients).',
+        },
+        action: {
+          type: 'STRING',
+          description: 'Optional action filter (e.g. CREATE, UPDATE, APPROVE, RESTORE, DELETE, STATUS_TRANSITION).',
+        },
+        actor_name: {
+          type: 'STRING',
+          description: 'Optional partial match on performer name.',
+        },
+        search: {
+          type: 'STRING',
+          description: 'Keyword search across entity_id, details, or state changes.',
+        },
+        limit: {
+          type: 'NUMBER',
+          description: 'Maximum rows to return (default 40, max 100).',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_system_status_and_notifications',
+    description:
+      'Get current user notifications, system roles catalog (roles), and Google Sheets sync outbox status (google_sheets_sync_outbox) read-only.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        unread_only: {
+          type: 'BOOLEAN',
+          description: 'If true, only return unread notifications for the current user.',
+        },
+        include_outbox: {
+          type: 'BOOLEAN',
+          description: 'Include Google Sheets sync outbox summary and recent items (default true).',
+        },
+        include_roles: {
+          type: 'BOOLEAN',
+          description: 'Include roles catalog (default true).',
+        },
+        limit: {
+          type: 'NUMBER',
+          description: 'Maximum notifications/outbox items to return (default 30, max 100).',
+        },
+      },
+    },
+  },
 ];
 
 function extractYearMonth(dateStr: string | null | undefined): { year: number; month: number } | null {
@@ -313,9 +429,15 @@ export interface ToolExecutionResult {
   trace: AiQueryTrace;
 }
 
+export interface AiToolContext {
+  userId?: string;
+  roleName?: string;
+}
+
 export async function executeAiTool(
   toolName: string,
-  rawArgs: Record<string, unknown> = {}
+  rawArgs: Record<string, unknown> = {},
+  context: AiToolContext = {}
 ): Promise<ToolExecutionResult> {
   const startedAt = Date.now();
   const args = sanitizeParams(rawArgs);
@@ -879,6 +1001,322 @@ export async function executeAiTool(
           label: 'Kalender Hari Libur & Weekly Issues',
           params: args,
           rowCount: filteredHolidays.length + formattedIssues.length,
+          durationMs: Date.now() - startedAt,
+        },
+      };
+    }
+
+    if (toolName === 'query_task_revisions') {
+      const stageFilter = typeof args.stage === 'string' ? args.stage.toUpperCase() : undefined;
+      const taskCodeFilter = typeof args.task_code === 'string' ? args.task_code.toLowerCase() : undefined;
+      const reasonFilter = typeof args.reason_category === 'string' ? args.reason_category.toLowerCase() : undefined;
+      const searchFilter = typeof args.search === 'string' ? args.search.toLowerCase() : undefined;
+      const limit = Math.min(Math.max(Number(args.limit) || 40, 1), 100);
+
+      const [revRes, tasks, users] = await Promise.all([
+        executeTursoQuery({
+          table: 'task_revisions',
+          op: 'select',
+          orders: [{ column: 'created_at', ascending: false }],
+          limitCount: 300,
+        }),
+        getAllTasksWithRelations(),
+        getUsers(),
+      ]);
+
+      const taskMap = new Map(tasks.map((t) => [t.id, t]));
+      const userMap = new Map(users.map((u) => [u.id, u.full_name]));
+      const rows = (revRes.data || []) as Record<string, any>[];
+
+      const filtered = rows
+        .map((r) => {
+          const unpacked = unpackRevisionData(r);
+          const parentTask = taskMap.get(String(r.task_id || ''));
+          return {
+            id: r.id,
+            task_code: parentTask?.task_code || r.task_id,
+            campaign_name: parentTask?.campaign_name || '-',
+            stage: unpacked.stage || r.stage,
+            revision_number: unpacked.revision_number ?? r.revision_number ?? 1,
+            reason_category: unpacked.reason_category || '-',
+            notes: unpacked.notes || r.revision_notes || '-',
+            asset_name: unpacked.asset_name || '-',
+            asset_link: unpacked.asset_link || '-',
+            requested_by: userMap.get(String(r.requested_by || '')) || r.requested_by || '-',
+            created_at: r.created_at,
+          };
+        })
+        .filter((item) => {
+          if (stageFilter && String(item.stage).toUpperCase() !== stageFilter) return false;
+          if (taskCodeFilter && !String(item.task_code).toLowerCase().includes(taskCodeFilter)) return false;
+          if (reasonFilter && !String(item.reason_category).toLowerCase().includes(reasonFilter)) return false;
+          if (searchFilter) {
+            const hay = `${item.task_code} ${item.campaign_name} ${item.reason_category} ${item.notes} ${item.asset_name} ${item.requested_by}`.toLowerCase();
+            if (!hay.includes(searchFilter)) return false;
+          }
+          return true;
+        });
+
+      const sliced = filtered.slice(0, limit);
+      return {
+        result: {
+          total_matched: filtered.length,
+          returned_count: sliced.length,
+          revisions: sliced,
+        },
+        trace: {
+          tool: toolName,
+          label: 'Query Riwayat Revisi (task_revisions)',
+          params: args,
+          rowCount: sliced.length,
+          durationMs: Date.now() - startedAt,
+        },
+      };
+    }
+
+    if (toolName === 'query_task_comments') {
+      const taskCodeFilter = typeof args.task_code === 'string' ? args.task_code.toLowerCase() : undefined;
+      const authorFilter = typeof args.author_name === 'string' ? args.author_name.toLowerCase() : undefined;
+      const searchFilter = typeof args.search === 'string' ? args.search.toLowerCase() : undefined;
+      const limit = Math.min(Math.max(Number(args.limit) || 40, 1), 100);
+
+      const [tcRes, legacyCommentsRes, tasks, users] = await Promise.all([
+        executeTursoQuery({
+          table: 'task_comments',
+          op: 'select',
+          orders: [{ column: 'created_at', ascending: false }],
+          limitCount: 300,
+        }),
+        executeTursoQuery({
+          table: 'comments',
+          op: 'select',
+          orders: [{ column: 'created_at', ascending: false }],
+          limitCount: 150,
+        }),
+        getAllTasksWithRelations(),
+        getUsers(),
+      ]);
+
+      const taskMap = new Map(tasks.map((t) => [t.id, t]));
+      const userMap = new Map(users.map((u) => [u.id, u.full_name]));
+
+      const rawCombined = [
+        ...((tcRes.data || []) as Record<string, any>[]),
+        ...((legacyCommentsRes.data || []) as Record<string, any>[]),
+      ];
+
+      const filtered = rawCombined
+        .filter((c) => !c.is_deleted)
+        .map((c) => {
+          const unpacked = unpackCommentData(c);
+          const parentTask = taskMap.get(String(c.task_id || ''));
+          const authorName =
+            unpacked.user_name ||
+            c.user_name ||
+            userMap.get(String(c.user_id || '')) ||
+            c.user_id ||
+            '-';
+          const cleanAttachment = unpacked.attachment_name || c.file_name || null;
+          return {
+            id: c.id,
+            task_code: parentTask?.task_code || c.task_id,
+            author: authorName,
+            role: unpacked.user_role || c.user_role || '-',
+            content: String(unpacked.content || c.content || c.message || '').slice(0, 600),
+            attachment_name: cleanAttachment,
+            created_at: c.created_at,
+          };
+        })
+        .filter((item) => {
+          if (taskCodeFilter && !String(item.task_code).toLowerCase().includes(taskCodeFilter)) return false;
+          if (authorFilter && !String(item.author).toLowerCase().includes(authorFilter)) return false;
+          if (searchFilter) {
+            const hay = `${item.task_code} ${item.author} ${item.content} ${item.attachment_name || ''}`.toLowerCase();
+            if (!hay.includes(searchFilter)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+
+      const sliced = filtered.slice(0, limit);
+      return {
+        result: {
+          total_matched: filtered.length,
+          returned_count: sliced.length,
+          comments: sliced,
+        },
+        trace: {
+          tool: toolName,
+          label: 'Query Komentar & Chat Task',
+          params: args,
+          rowCount: sliced.length,
+          durationMs: Date.now() - startedAt,
+        },
+      };
+    }
+
+    if (toolName === 'query_audit_logs') {
+      const entityFilter = typeof args.entity_name === 'string' ? args.entity_name.toLowerCase() : undefined;
+      const actionFilter = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
+      const actorFilter = typeof args.actor_name === 'string' ? args.actor_name.toLowerCase() : undefined;
+      const searchFilter = typeof args.search === 'string' ? args.search.toLowerCase() : undefined;
+      const limit = Math.min(Math.max(Number(args.limit) || 40, 1), 100);
+
+      const [logsRes, users] = await Promise.all([
+        executeTursoQuery({
+          table: 'audit_logs',
+          op: 'select',
+          orders: [{ column: 'created_at', ascending: false }],
+          limitCount: 300,
+        }),
+        getUsers(),
+      ]);
+
+      const userMap = new Map(users.map((u) => [u.id, u.full_name]));
+      const rows = (logsRes.data || []) as Record<string, any>[];
+
+      const sanitizeLogState = (val: unknown): string => {
+        if (!val) return '-';
+        try {
+          const obj = typeof val === 'string' ? JSON.parse(val) : val;
+          if (obj && typeof obj === 'object') {
+            const clone = { ...(obj as Record<string, unknown>) };
+            delete clone.password_hash;
+            return JSON.stringify(clone).slice(0, 300);
+          }
+        } catch {
+          // ignore
+        }
+        return String(val).slice(0, 300);
+      };
+
+      const filtered = rows
+        .map((l) => ({
+          id: l.id,
+          entity_name: l.entity_name || '-',
+          entity_id: l.entity_id || l.task_id || '-',
+          action: l.action,
+          actor:
+            l.performed_by_name ||
+            l.performer_name ||
+            userMap.get(String(l.performed_by || '')) ||
+            l.performed_by ||
+            '-',
+          details: l.details ? String(l.details).slice(0, 250) : sanitizeLogState(l.after_state),
+          timestamp: l.timestamp || l.created_at,
+        }))
+        .filter((item) => {
+          if (entityFilter && !String(item.entity_name).toLowerCase().includes(entityFilter)) return false;
+          if (actionFilter && !String(item.action).toLowerCase().includes(actionFilter)) return false;
+          if (actorFilter && !String(item.actor).toLowerCase().includes(actorFilter)) return false;
+          if (searchFilter) {
+            const hay = `${item.entity_name} ${item.entity_id} ${item.action} ${item.actor} ${item.details}`.toLowerCase();
+            if (!hay.includes(searchFilter)) return false;
+          }
+          return true;
+        });
+
+      const sliced = filtered.slice(0, limit);
+      return {
+        result: {
+          total_matched: filtered.length,
+          returned_count: sliced.length,
+          audit_logs: sliced,
+        },
+        trace: {
+          tool: toolName,
+          label: 'Query Audit Trail (audit_logs)',
+          params: args,
+          rowCount: sliced.length,
+          durationMs: Date.now() - startedAt,
+        },
+      };
+    }
+
+    if (toolName === 'get_system_status_and_notifications') {
+      const unreadOnly = Boolean(args.unread_only);
+      const includeOutbox = args.include_outbox !== false;
+      const includeRoles = args.include_roles !== false;
+      const limit = Math.min(Math.max(Number(args.limit) || 30, 1), 100);
+
+      const notifFilters: Array<{ type: 'eq'; column: string; value: unknown }> = [];
+      if (context.userId) {
+        notifFilters.push({ type: 'eq', column: 'user_id', value: context.userId });
+      }
+
+      const [notifRes, rolesRes, outboxRes] = await Promise.all([
+        executeTursoQuery({
+          table: 'notifications',
+          op: 'select',
+          filters: notifFilters,
+          orders: [{ column: 'created_at', ascending: false }],
+          limitCount: 100,
+        }),
+        includeRoles
+          ? executeTursoQuery({ table: 'roles', op: 'select', orders: [{ column: 'id', ascending: true }] })
+          : Promise.resolve({ data: [], error: null }),
+        includeOutbox
+          ? executeTursoQuery({
+              table: 'google_sheets_sync_outbox',
+              op: 'select',
+              orders: [{ column: 'created_at', ascending: false }],
+              limitCount: 100,
+            })
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+
+      const rawNotifs = (notifRes.data || []) as Record<string, any>[];
+      const filteredNotifs = rawNotifs
+        .filter((n) => !unreadOnly || (!n.read && !n.is_read))
+        .slice(0, limit)
+        .map((n) => ({
+          title: n.title,
+          message: n.message,
+          type: n.notification_type || n.type || 'info',
+          is_read: Boolean(n.read || n.is_read),
+          created_at: n.created_at,
+        }));
+
+      const outboxRows = (outboxRes.data || []) as Record<string, any>[];
+      const outboxSummary: Record<string, number> = {};
+      for (const row of outboxRows) {
+        const st = String(row.status || 'UNKNOWN');
+        outboxSummary[st] = (outboxSummary[st] || 0) + 1;
+      }
+
+      return {
+        result: {
+          notifications_count: filteredNotifs.length,
+          unread_notifications_count: rawNotifs.filter((n) => !n.read && !n.is_read).length,
+          notifications: filteredNotifs,
+          roles: includeRoles
+            ? ((rolesRes.data || []) as Record<string, any>[]).map((r) => ({
+                id: r.id,
+                name: r.name,
+                label: r.label,
+                description: r.description,
+              }))
+            : undefined,
+          google_sheets_sync_outbox: includeOutbox
+            ? {
+                summary_by_status: outboxSummary,
+                recent_items: outboxRows.slice(0, limit).map((o) => ({
+                  task_code: o.task_code,
+                  event_type: o.event_type,
+                  target_tab: o.target_tab,
+                  status: o.status,
+                  attempts: o.attempts,
+                  error_message: o.error_message || null,
+                  updated_at: o.updated_at,
+                })),
+              }
+            : undefined,
+        },
+        trace: {
+          tool: toolName,
+          label: 'Notifikasi, Roles & Outbox Sync',
+          params: args,
+          rowCount: filteredNotifs.length + outboxRows.length,
           durationMs: Date.now() - startedAt,
         },
       };

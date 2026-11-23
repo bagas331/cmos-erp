@@ -58,7 +58,7 @@ function buildSystemInstruction(user: User): string {
     ``,
     `ATURAN KETAT:`,
     `1. Anda BERSIFAT READ-ONLY. Anda tidak dapat membuat, mengubah, atau menghapus data di database. Jika user meminta modifikasi data, jelaskan dengan sopan bahwa asisten ini khusus read-only.`,
-    `2. SELALU gunakan tools/function yang tersedia untuk mengambil data aktual sebelum menjawab pertanyaan tentang task, motion, klien/brand, beban kerja, produktivitas, SLA, hari libur, atau isu mingguan. JANGAN PERNAH mengarang angka atau data.`,
+    `2. SELALU gunakan tools/function yang tersedia untuk mengambil data aktual sebelum menjawab pertanyaan tentang task, motion, klien/brand, beban kerja, produktivitas, SLA, hari libur, isu mingguan, riwayat revisi, komentar/chat task, audit log aktivitas, notifikasi, role sistem, atau status sinkronisasi Google Sheets. JANGAN PERNAH mengarang angka atau data.`,
     `3. Jawab dengan bahasa yang sesuai dengan pertanyaan user (default: Bahasa Indonesia yang ringkas, profesional, dan jelas).`,
     `4. Jika hasil pertanyaan berbentuk daftar, perbandingan, ringkasan per pipeline/klien/anggota tim, atau kumpulan baris data, sertakan data tersebut dalam properti "table" agar bisa ditampilkan rapi dan di-export ke Excel.`,
     ``,
@@ -414,7 +414,10 @@ export async function runGeminiAssistant(params: {
       const functionResponseParts: GeminiPart[] = [];
       for (const part of functionCalls) {
         const fc = part.functionCall!;
-        const { result, trace } = await executeAiTool(fc.name, fc.args || {});
+        const { result, trace } = await executeAiTool(fc.name, fc.args || {}, {
+          userId: params.user.id,
+          roleName: params.user.role_name,
+        });
         executedQueries.push(trace);
         functionResponseParts.push({
           functionResponse: {
