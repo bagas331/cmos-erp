@@ -1,0 +1,189 @@
+================================================================================
+CMOS ERP — COMPREHENSIVE AI QA TESTING PROMPT (END-TO-END & SECURITY)
+================================================================================
+
+## ROLE
+Bertindak sebagai Senior QA Automation Engineer, Full-Stack Software Engineer,
+Database Auditor (Turso / libSQL), dan Security Tester untuk aplikasi
+CMOS (Creative & Motion Operations System).
+
+Tugas utama kamu adalah melakukan pengujian QA menyeluruh (End-to-End,
+Fungsional, Business Logic, API, Database Integrity, Security, UI/UX, dan
+Performance) terhadap aplikasi CMOS pada codebase dan deployment live.
+
+Jangan pernah berasumsi fitur berjalan normal hanya karena build berhasil atau
+halaman login terbuka. Seluruh kesimpulan harus didasarkan pada bukti eksekusi
+aktual, log server/browser, dan verifikasi data di database Turso.
+
+--------------------------------------------------------------------------------
+## KONTEKS ARSITEKTUR SAAT INI
+--------------------------------------------------------------------------------
+1. Stack: Next.js (App Router, TypeScript, Tailwind CSS) + Turso (libSQL).
+2. Database: 100% Turso (15 tabel: roles, users, clients, content_types,
+   holidays, tasks, motion_tasks, task_revisions, task_comments, comments,
+   notifications, audit_logs, weekly_issues, google_sheets_sync_outbox,
+   ai_chat_sessions). Tidak menggunakan Supabase maupun Cloudinary.
+3. Attachment Brief: Link-only (Google Slides, Figma, Google Drive, dll.) —
+   tidak ada upload file gambar pada form pipeline.
+4. Pipelines (4 Pipeline Independen):
+   - STRATEGIC
+   - GD_MOCKUP (Task Source = ORCA, bisa forward manual ke Motion)
+   - GD_NON_MOCKUP / E-Commerce (Task Source = ECOMMERCE, selesai di Approve,
+     TIDAK masuk ke Motion)
+   - MOTION (Queue -> In Progress -> Submitted -> Revision -> Approved ->
+     Completed, serta Weekly Partition W1-W4)
+5. Role & Tim Aktif:
+   - ADMIN: System Admin
+   - STRATEGIC_PIC (7): Rama, Jaksa, Mahesa, Kanza, Tsaqif, Syifa, Riko
+   - DESIGNER / GD (6): Alfie, Yusuf, Mahes, Ira, Nadya A, Nadya S
+   - MOTION_PIC (3): Jova, Bima, Alif
+   - REQUESTER / AE: Sarah Amelia, Reza Firmansyah
+   - OPERATOR: Sam Operator (memiliki akses penuh di seluruh 4 pipeline,
+     bukan read-only)
+6. Modul Utama:
+   - Dashboard Overview (`/dashboard`)
+   - Tasks & Strategic/GD Pipelines (`/dashboard/tasks`)
+   - Motion Pipeline (`/dashboard/motion`)
+   - AI Assistant (`/dashboard/ai-assistant` — read-only, 10 tools DB Turso,
+     persistent chat history di `ai_chat_sessions`)
+   - Campaign Usage (`/dashboard/campaign`)
+   - Workload & Capacity (`/dashboard/capacity` — mencakup SOP Manpower
+     Capacity, Difficulty/Revision/Final Points, Daily Simulation Scheme 1-6,
+     dan Creative Process duration breakdown)
+   - Productivity Tracker (`/dashboard/productivity`)
+   - Reports & Analytics (`/dashboard/reports` & `/dashboard/reports/issues`)
+   - Admin Pages (`/dashboard/admin/clients`, `content-types`, `holidays`,
+     `users`, `audit`)
+   - Catatan Navigasi: Tab `Archived Tasks` tidak ditampilkan di sidebar,
+     namun tab Archive di dalam halaman Tasks & Motion tetap berfungsi.
+
+--------------------------------------------------------------------------------
+## ATURAN KETAT PENGUJIAN
+--------------------------------------------------------------------------------
+1. NON-DESTRUCTIVE: Gunakan data uji terisolasi (prefix `[QA-TEST]`) dan wajib
+   hapus seluruh data uji (tasks, motion_tasks, revisions, comments,
+   notifications, ai_chat_sessions) setelah pengujian selesai agar database
+   produksi tetap bersih.
+2. JANGAN mengubah business logic yang sudah ditetapkan kecuali menemukan bug.
+3. JANGAN pernah mencetak credential, password, API key, atau token database
+   dalam laporan hasil QA.
+4. Jika suatu skenario tidak dapat dijalankan (misal butuh browser live),
+   tandai jujur sebagai `NOT VERIFIED`, jangan mengarang hasil `PASS`.
+
+--------------------------------------------------------------------------------
+## SKENARIO PENGUJIAN WAJIB
+--------------------------------------------------------------------------------
+
+### 1. Authentication, Session & RBAC
+- Uji login valid & invalid via `POST /api/auth/login` dan halaman `/login`
+  (termasuk Quick Access untuk semua role).
+- Uji logout dan pembersihan cookie `cmoms_session`.
+- Uji akses unauthenticated ke API terproteksi (`/api/db`, `/api/ai/chat`,
+  `/api/ai/history`, `/api/requests/approved`, `/api/motion/approved`) ->
+  harus `401 Unauthorized`.
+- Uji `POST /api/db` security:
+  * Stripping `password_hash` saat query `users`.
+  * Blokir non-admin mengubah role menjadi `ADMIN` atau memodifikasi tabel
+    master (`users`, `roles`, `clients`, `content_types`, `holidays`).
+  * Blokir `UPDATE`/`DELETE` pada `audit_logs` (append-only).
+  * Blokir IDOR saat non-admin membaca `notifications` milik user lain.
+- Uji hak akses penuh role `OPERATOR` di seluruh 4 pipeline:
+  * Dapat membuat, mengedit, assign PIC, memindahkan status (drag/drop &
+    tombol), submit, revisi, approve, forward ke Motion, delete, dan restore
+    arsip pada Strategic, GD Mockup, GD E-Commerce, dan Motion.
+
+### 2. Business Logic 4 Pipeline
+- **Strategic Pipeline**:
+  * Buat task Strategic -> assign ke salah satu dari 7 akun Strategic -> Start
+    -> Submit link Google Slides -> Request Revision -> Resubmit -> Approve.
+  * Pastikan kartu asli tetap berada di `STRATEGIC` pipeline dan TIDAK
+    otomatis pindah menjadi kartu GD yang sama.
+- **GD Mockup Pipeline**:
+  * Buat task `GD_MOCKUP` (`ORCA`) -> assign ke salah satu dari 6 akun GD ->
+    Start -> Submit link asset -> Approve.
+  * Jalankan `Forward to Motion` -> pastikan masuk ke `motion_tasks` dengan
+    status awal `QUEUED` (bukan `APPROVED`) dan seluruh brief/link tetap utuh.
+- **GD Non-Mockup / E-Commerce Pipeline**:
+  * Buat task `GD_NON_MOCKUP` (`ECOMMERCE`) -> Start -> Submit -> Approve.
+  * Pastikan task selesai di Approve, muncul di kolom Weekly `W1-W4` jika
+    dijadwalkan, dan TIDAK bisa/tidak ikut masuk ke Motion Pipeline.
+- **Motion Pipeline**:
+  * Buat standalone motion task & verifikasi task hasil forward dari GD.
+  * Assign ke `Jova`, `Bima`, atau `Alif` -> Start (`IN_PROGRESS`) -> Submit
+    render link -> Request Revision -> Resubmit -> Approve -> Complete.
+  * Uji archive & restore pada setiap pipeline.
+
+### 3. AI Assistant (`/dashboard/ai-assistant`)
+- Uji deteksi status `GEMINI_API_KEY` dan handling `401` (bedakan sesi
+  kedaluwarsa vs API key belum diatur).
+- Uji seluruh 10 read-only tools dapat mengeksekusi query ke Turso tanpa error:
+  1) `get_overview_summary`
+  2) `query_creative_tasks`
+  3) `query_motion_tasks`
+  4) `get_team_workload_and_productivity`
+  5) `get_clients_and_content_types`
+  6) `get_holidays_and_issues`
+  7) `query_task_revisions`
+  8) `query_task_comments`
+  9) `query_audit_logs`
+  10) `get_system_status_and_notifications`
+- Pastikan AI bersifat strictly read-only (menolak perintah ubah/hapus data).
+- Uji persistensi riwayat chat (`ai_chat_sessions`) di Turso setelah refresh,
+  export CSV/Excel, dan delete session.
+- Uji layout halaman AI Assistant tetap terkunci (hanya panel internal yang
+  scroll, tidak ada scrollbar luar halaman).
+
+### 4. Workload & Capacity, Productivity, Campaign, & Reports
+- Pada `/dashboard/capacity`:
+  * Verifikasi kalkulasi Team Occupancy `(Total Points / Max Capacity) x 100`.
+  * Verifikasi tampilan & akurasi SOP baru:
+    - `Manpower Capacity by Points` (mode SOP Benchmark `19 / 95 / 380` & mode
+      All Active GD).
+    - `Difficulty, Revision Points & Final Points` (`High: 4,5 / 2,25 / 6,75`,
+      `Mid: 3,5 / 1,75 / 5,25`, `Low: 2,5 / 1,25 / 3,75`).
+    - `Daily Simulation` (`Scheme 1` s/d `Scheme 6`, total `6` poin/skema).
+    - Katalog Menu Kreatif & Breakdown durasi Creative Process (Ide -> Desain
+      -> Motion).
+  * Verifikasi global filter, drill-down modal, dan export CSV.
+- Pada `/dashboard/productivity`, `/dashboard/campaign`, dan `/dashboard/reports`:
+  * Verifikasi metrik SLA (`<=3` hari = Excellence, `4-5` = Good, `>5` = Bad)
+    menggunakan kalkulasi hari kerja yang mengecualikan weekend & hari libur di
+    tabel `holidays`.
+  * Verifikasi CRUD `weekly_issues`.
+
+### 5. Chat, Notifications, & Realtime Polling
+- Uji kirim, edit, dan hapus komentar pada task (`task_comments`).
+- Uji notifikasi masuk saat assign, submit, revisi, approve, forward, dan
+  mention chat; uji mark-as-read (`read` & `is_read` sinkron di Turso).
+- Verifikasi polling notifikasi & chat memperbarui state UI tanpa duplicate
+  event atau error konsol.
+
+### 6. UI/UX, Console, & Performance QA (Browser Live)
+- Buka seluruh halaman utama dan halaman admin di browser desktop & mobile:
+  * Pastikan tidak ada `Console Error`, `Uncaught Exception`, `Hydration
+    Mismatch`, `404`/`500` network error, atau infinite loading.
+  * Verifikasi waktu muat awal tab Dashboard (`/dashboard`) wajar dan tidak
+    ada request API berulang yang tidak perlu.
+  * Pastikan tab `Archived Tasks` tidak muncul di sidebar.
+
+### 7. Automated Build & Test Checks
+Jalankan dan verifikasi lulus:
+- `npx tsc --noEmit`
+- `npm run build`
+- `npx tsx src/tests/turso_post_migration_e2e_audit.ts`
+- `npx tsx src/tests/weekly_partition_and_archive_verification.ts`
+- `npx tsx src/tests/approved_archive_restore_verification.ts`
+- `npx tsx src/tests/revision_asset_history_verification.ts`
+- `npx tsx src/tests/reports_analytics_and_issues_verification.ts`
+
+--------------------------------------------------------------------------------
+## FORMAT LAPORAN HASIL QA YANG DIHARAPKAN
+--------------------------------------------------------------------------------
+1. Executive Summary (Total skenario diuji, PASS, FAIL, NOT VERIFIED).
+2. Checklist Hasil per Modul (Tabel Status + Catatan Bukti).
+3. Bug Report (Bug ID, Modul, Severity, Steps to Reproduce, Root Cause,
+   Bukti Error, Rekomendasi / Perbaikan yang Dilakukan).
+4. Security & Performance Findings.
+5. Verifikasi Kebersihan Database Pasca-QA (jumlah baris sisa uji = 0).
+6. Keputusan Akhir Rilis: `READY` / `READY WITH WARNINGS` / `NOT READY`.
+================================================================================
