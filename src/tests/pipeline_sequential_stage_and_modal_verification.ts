@@ -1,4 +1,5 @@
 import assert from 'assert';
+import { ensureWorkflowUsers } from './fixtures/workflow-users';
 import {
   validateStageTransition,
   filterTasksByPipeline,
@@ -31,6 +32,7 @@ console.log('===================================================================
 
 // 0. Setup
 resetStore();
+ensureWorkflowUsers();
 const allUsers = getUsers();
 const adminUser = allUsers.find(u => u.role_name === 'ADMIN')!;
 const leadUser = allUsers.find(u => u.role_name === 'TEAM_LEAD')!;

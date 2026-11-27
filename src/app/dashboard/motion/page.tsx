@@ -110,9 +110,6 @@ import {
   FileText,
   FolderCheck,
   ArrowRight,
-  Check,
-  Share2,
-  Copy
 } from 'lucide-react';
 import { useKanbanScroll } from '@/lib/use-kanban-scroll';
 import { KanbanScrollToolbar, KanbanFloatingArrows } from '@/components/kanban-scroll-toolbar';
@@ -2597,7 +2594,6 @@ function MotionDetailModal({
   onEdit: () => void;
   onApprove?: () => Promise<void> | void;
 }) {
-  const [copiedLink, setCopiedLink] = useState(false);
   const [commentCount, setCommentCount] = useState<number>(0);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
 
@@ -2653,22 +2649,6 @@ function MotionDetailModal({
               <span>Produksi: {motionTask.production_date ? formatDisplayDate(motionTask.production_date) : formatDisplayDate(motionTask.created_at)}</span>
             </div>
 
-            {/* Copy / Share Link */}
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined') {
-                  navigator.clipboard.writeText(`${window.location.origin}/dashboard/motion?id=${motionTask.id}`);
-                  setCopiedLink(true);
-                  setTimeout(() => setCopiedLink(false), 2000);
-                }
-              }}
-              className="p-1 rounded-lg border border-[var(--border-primary)] bg-[var(--bg-tertiary)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors flex items-center gap-1.5 text-xs font-medium cursor-pointer"
-              title="Salin Link Tiket Motion"
-            >
-              {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Share2 className="w-3.5 h-3.5" />}
-              {copiedLink && <span className="text-[11px] text-emerald-500 hidden md:inline">Tersalin!</span>}
-            </button>
 
             {/* Close button */}
             <button 
@@ -2722,20 +2702,6 @@ function MotionDetailModal({
                     <Edit2 className="w-3 h-3 text-pink-500" /> Edit Request
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (typeof window !== 'undefined') {
-                      navigator.clipboard.writeText(`${window.location.origin}/dashboard/motion?id=${motionTask.id}`);
-                      setCopiedLink(true);
-                      setTimeout(() => setCopiedLink(false), 2000);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-[var(--bg-tertiary)] hover:bg-[var(--bg-hover)] border border-[var(--border-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                >
-                  <Copy className="w-3 h-3 text-[var(--text-muted)]" /> 
-                  {copiedLink ? 'Tersalin!' : 'Copy Link'}
-                </button>
                 {effectiveStratLink && (
                   <a
                     href={sanitizeUrl(effectiveStratLink)}

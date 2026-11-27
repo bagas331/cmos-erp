@@ -1,3 +1,4 @@
+import { ensureWorkflowUsers } from './fixtures/workflow-users';
 import {
   createTask,
   resetStore,
@@ -38,6 +39,7 @@ console.log('===================================================================
 
 // 0. Setup
 resetStore();
+ensureWorkflowUsers();
 const users = getUsers();
 const requester = users.find(u => u.role_name === 'REQUESTER')!;
 const stratPic = users.find(u => u.role_name === 'STRATEGIC_PIC')!;
@@ -46,16 +48,15 @@ const teamLead = users.find(u => u.role_name === 'TEAM_LEAD')!;
 const motionPic = users.find(u => u.role_name === 'MOTION_PIC')!;
 
 // -------------------------------------------------------------------
-// 1. Column Definitions Verification (5 Pure Strategic Stages)
+// 1. Column Definitions Verification (4 Active Strategic Stages)
 // -------------------------------------------------------------------
-console.log('--- 1. Testing 5 Pure Concept Strategic Kanban Columns ---');
-assert(STRATEGIC_KANBAN_COLUMNS.length === 5, '1a. Strategic Kanban has exactly 5 concept columns');
+console.log('--- 1. Testing 4 Active Strategic Kanban Columns ---');
+assert(STRATEGIC_KANBAN_COLUMNS.length === 4, '1a. Strategic Kanban has exactly 4 concept columns');
 const expectedColumns = [
   'STRAT_PENDING',
   'STRAT_IN_PROGRESS',
   'STRAT_REVIEW',
-  'STRAT_REVISION',
-  'APPROVED'
+  'STRAT_REVISION'
 ];
 const actualColumns = STRATEGIC_KANBAN_COLUMNS.map(c => c.status);
 assert(
@@ -63,8 +64,8 @@ assert(
   '1b. Column statuses match the pure strategic concept ideation lifecycle'
 );
 assert(
-  STRATEGIC_KANBAN_COLUMNS.find(c => c.status === 'APPROVED')?.label === 'Approved',
-  '1c. Final column is labeled Approved'
+  !STRATEGIC_KANBAN_COLUMNS.some(c => c.label === 'Approved'),
+  '1c. Approved column is not displayed'
 );
 
 // -------------------------------------------------------------------

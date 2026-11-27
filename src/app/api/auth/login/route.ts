@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import crypto from 'crypto';
+import { hashPassword, isPasswordHash, verifyPassword } from '@/lib/password';
 import { signSessionToken, resolveAuthenticatedUser } from '@/lib/server-auth';
 import { supabaseAdmin } from '@/lib/supabase';
 
@@ -27,23 +27,6 @@ export async function GET(req: Request) {
       { success: false, authenticated: false, user: null },
       { status: 500 }
     );
-  }
-}
-
-/**
- * Constant-time string comparison to prevent timing attacks
- */
-function timingSafePasswordMatch(a: string, b: string): boolean {
-  try {
-    const bufA = Buffer.from(a, 'utf-8');
-    const bufB = Buffer.from(b, 'utf-8');
-    if (bufA.length !== bufB.length) {
-      crypto.timingSafeEqual(bufA, bufA);
-      return false;
-    }
-    return crypto.timingSafeEqual(bufA, bufB);
-  } catch {
-    return false;
   }
 }
 
@@ -92,14 +75,14 @@ export async function POST(req: Request) {
     // Prevent User Enumeration by using identical timing & message
     if (error || !user) {
       // Perform a dummy timing match to normalize response time
-      timingSafePasswordMatch(password, 'dummy_password_hash_timing_safe');
+      await verifyPassword(password, '');
       return NextResponse.json(
         { success: false, message: 'Email atau kata sandi tidak valid' },
         { status: 401 }
       );
     }
 
-    const isMatch = timingSafePasswordMatch(user.password_hash || '', password);
+    const isMatch = await verifyPassword(password, user.password_hash || '');
     if (!isMatch) {
       return NextResponse.json(
         { success: false, message: 'Email atau kata sandi tidak valid' },
@@ -112,6 +95,16 @@ export async function POST(req: Request) {
         { success: false, message: 'Akun Anda telah dinonaktifkan. Silakan hubungi administrator.' },
         { status: 403 }
       );
+    }
+
+    if (!isPasswordHash(user.password_hash)) {
+      const { data: migrated, error: migrationError } = await supabaseAdmin.from('users')
+        .update({ password_hash: await hashPassword(password) })
+        .eq('id', user.id).eq('password_hash', user.password_hash).eq('is_active', true)
+        .select('id');
+      if (migrationError || !migrated?.length) {
+        return NextResponse.json({ success: false, message: 'Silakan ulangi login.' }, { status: 503 });
+      }
     }
 
     // Exclude password_hash from response

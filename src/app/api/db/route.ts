@@ -6,6 +6,7 @@ import {
   isTursoConfigured,
 } from '@/lib/turso';
 import { resolveAuthenticatedUser } from '@/lib/server-auth';
+import { hashPassword } from '@/lib/password';
 
 const PUBLIC_READ_TABLES = new Set(['users', 'roles']);
 const ADMIN_LEAD_MUTATION_TABLES = new Set([
@@ -87,8 +88,8 @@ export async function POST(req: Request) {
       const isAdmin = user.role_name === 'ADMIN';
       const isAdminOrLead = isAdmin || user.role_name === 'TEAM_LEAD';
 
-      // Append-only audit logs: forbid UPDATE or DELETE
-      if (payload.table === 'audit_logs' && (payload.op === 'update' || payload.op === 'delete')) {
+      // Append-only audit logs: also reject upserts that can replace existing rows.
+      if (payload.table === 'audit_logs' && payload.op !== 'insert') {
         return NextResponse.json(
           { data: null, error: { message: 'Forbidden: Audit log bersifat append-only dan tidak dapat diubah atau dihapus.' } },
           { status: 403 }
@@ -114,9 +115,9 @@ export async function POST(req: Request) {
       // Extra privilege escalation guard on `users` table:
       // Only ADMIN can delete users or grant/modify ADMIN role
       if (payload.table === 'users' && !isAdmin) {
-        if (payload.op === 'delete') {
+        if (payload.op === 'delete' || payload.op === 'upsert') {
           return NextResponse.json(
-            { data: null, error: { message: 'Forbidden: Hanya Admin yang dapat menghapus akun pengguna.' } },
+            { data: null, error: { message: 'Forbidden: Hanya Admin yang dapat menghapus atau melakukan upsert akun pengguna.' } },
             { status: 403 }
           );
         }
@@ -131,6 +132,18 @@ export async function POST(req: Request) {
             { data: null, error: { message: 'Forbidden: Hanya Admin yang dapat menetapkan role ADMIN.' } },
             { status: 403 }
           );
+        }
+        if (payload.op === 'update') {
+          if (!Array.isArray(payload.filters) || payload.filters.length === 0) {
+            return NextResponse.json({ data: null, error: { message: 'Filter akun wajib disertakan.' } }, { status: 400 });
+          }
+          const targets = await executeTursoQuery({ table: 'users', op: 'select', columns: 'id,role_name,role_id', filters: payload.filters });
+          if (targets.error) return NextResponse.json({ data: null, error: { message: 'Gagal memeriksa akun tujuan.' } }, { status: 503 });
+          if ((targets.data as Array<{ role_name: string; role_id: number }> || []).some(target => target.role_name === 'ADMIN' || target.role_id === 1)) {
+            return NextResponse.json({ data: null, error: { message: 'Hanya Admin yang dapat mengubah akun Admin.' } }, { status: 403 });
+          }
+          // Keep the protection effective if a target is promoted after the read.
+          payload.filters = [...(payload.filters || []), { type: 'neq', column: 'role_name', value: 'ADMIN' }, { type: 'neq', column: 'role_id', value: 1 }];
         }
       }
 
@@ -160,6 +173,21 @@ export async function POST(req: Request) {
       }
     }
 
+    if (payload.table === 'users' && payload.op !== 'select' && payload.values) {
+      const rows = Array.isArray(payload.values) ? payload.values : [payload.values];
+      for (const row of rows) {
+        if (Object.hasOwn(row, 'password_hash')) {
+          const password = row.password_hash;
+          const pendingInvite = payload.op === 'insert' && password === '' && row.is_active === false && row.is_registered === false;
+          if (!pendingInvite) {
+            if (typeof password !== 'string' || password.length < 6 || password.length > 256) {
+              return NextResponse.json({ data: null, error: { message: 'Kata sandi harus antara 6 hingga 256 karakter.' } }, { status: 400 });
+            }
+            row.password_hash = await hashPassword(password);
+          }
+        }
+      }
+    }
     const result = await executeTursoQuery(payload);
 
     // 5. ALWAYS strip password_hash on browser /api/db responses for `users`

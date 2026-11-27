@@ -138,25 +138,24 @@ export function RequestImageUpload({
   const handleDelete = useCallback(async (attachment: TaskAttachment) => {
     if (readOnly) return;
     try {
-      // If direct delete handler is provided (e.g. view modal)
-      if (onDirectDelete) {
-        await onDirectDelete(attachment.id);
-      }
-
-      // Best effort backend deletion
+      // Authorize physical deletion before removing persisted attachment metadata.
       if (attachment.url.startsWith('/uploads/tasks/')) {
-        void fetch('/api/upload', {
+        const response = await fetch('/api/upload', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ 
             url: attachment.url,
             attachmentId: attachment.id,
-            uploadedBy: attachment.uploaded_by
+            deleteToken: attachment.delete_token
           })
-        }).catch(() => {
-          // Non-critical background cleanup
         });
+        if (!response.ok) {
+          const result = await response.json().catch(() => null);
+          throw new Error(result?.message || 'Gagal menghapus foto.');
+        }
       }
+
+      if (onDirectDelete) await onDirectDelete(attachment.id);
 
       if (onChange) {
         const remaining = attachments.filter(a => a.id !== attachment.id);

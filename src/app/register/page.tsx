@@ -27,11 +27,12 @@ function RegisterForm() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     setError('');
     setIsLoading(true);
 
     try {
-      const registered = await registerUser(email, fullName, password);
+      const registered = await registerUser(email, fullName, password, searchParams.get('token') || '');
       if (registered) {
         setSuccess(true);
         setTimeout(() => {

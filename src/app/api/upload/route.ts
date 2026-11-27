@@ -3,9 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { resolveAuthenticatedUser } from '@/lib/server-auth';
+import { signActionToken, verifyActionToken } from '@/lib/action-token';
 import { verifyImageBufferServerSide, MAX_SECTION_IMAGES } from '@/lib/image-upload-utils';
 import { TaskAttachment, AttachmentSection } from '@/lib/types';
-import { getTasks, getMotionTasks, getTaskAttachments } from '@/lib/store';
+import { getTaskAttachments } from '@/lib/store';
 import {
   getTasks as getDbTasks,
   getMotionTasks as getDbMotionTasks,
@@ -133,7 +134,8 @@ export async function POST(req: Request) {
         type: verification.mimeType || 'image/jpeg',
         section,
         uploaded_at: new Date().toISOString(),
-        uploaded_by: user.id
+        uploaded_by: user.id,
+        delete_token: signActionToken('upload-delete', { userId: user.id, url: publicUrl, attachmentId: `att_${uniqueSuffix}` }, 86400)
       };
 
       uploadedAttachments.push(attachment);
@@ -170,7 +172,7 @@ export async function DELETE(req: Request) {
     const urlObj = new URL(req.url);
     let targetUrl = urlObj.searchParams.get('url');
     let attachmentId = urlObj.searchParams.get('attachmentId');
-    let uploadedBy = urlObj.searchParams.get('uploadedBy');
+    let deleteToken = urlObj.searchParams.get('deleteToken');
 
     if (!targetUrl) {
       const body = await req.json().catch(() => null);
@@ -180,8 +182,8 @@ export async function DELETE(req: Request) {
       if (body?.attachmentId) {
         attachmentId = body.attachmentId;
       }
-      if (body?.uploadedBy) {
-        uploadedBy = body.uploadedBy;
+      if (typeof body?.deleteToken === 'string') {
+        deleteToken = body.deleteToken;
       }
     }
 
@@ -190,6 +192,9 @@ export async function DELETE(req: Request) {
         { success: false, message: 'URL foto yang akan dihapus wajib disertakan' },
         { status: 400 }
       );
+    }
+    if (!/^\/uploads\/tasks\/[a-zA-Z0-9_.-]+$/.test(targetUrl)) {
+      return NextResponse.json({ success: false, message: 'URL foto tidak valid.' }, { status: 400 });
     }
 
     // Security check: Authorization & IDOR Protection
@@ -200,15 +205,15 @@ export async function DELETE(req: Request) {
         getDbTasks().catch(() => []),
         getDbMotionTasks().catch(() => []),
       ]);
-      const allTasks = dbTasks.length > 0 ? dbTasks : getTasks();
-      const allMotion = dbMotion.length > 0 ? dbMotion : getMotionTasks();
+      const allTasks = dbTasks;
+      const allMotion = dbMotion;
       
       let foundAttachment: TaskAttachment | null = null;
       let associatedTask: any = null;
 
       for (const t of [...allTasks, ...allMotion]) {
         const atts: TaskAttachment[] = (t as any).attachments || getTaskAttachments(t.id);
-        const match = atts.find(a => (attachmentId && a.id === attachmentId) || a.url === targetUrl);
+        const match = atts.find(a => a.url === targetUrl && (!attachmentId || a.id === attachmentId));
         if (match) {
           foundAttachment = match;
           associatedTask = t;
@@ -226,12 +231,11 @@ export async function DELETE(req: Request) {
             { status: 403 }
           );
         }
-      } else if (uploadedBy && uploadedBy !== user.id) {
-        // If not attached to a persisted task yet, check declared uploader
-        return NextResponse.json(
-          { success: false, message: 'Akses ditolak: Anda tidak memiliki wewenang untuk menghapus foto ini' },
-          { status: 403 }
-        );
+      } else {
+        const receipt = verifyActionToken(deleteToken || '', 'upload-delete');
+        if (!receipt || receipt.userId !== user.id || receipt.url !== targetUrl || receipt.attachmentId !== attachmentId) {
+          return NextResponse.json({ success: false, message: 'Bukti kepemilikan foto tidak valid.' }, { status: 403 });
+        }
       }
     }
 
@@ -252,8 +256,8 @@ export async function DELETE(req: Request) {
       if (fs.existsSync(filePath)) {
         try {
           fs.unlinkSync(filePath);
-        } catch (fsUnlinkErr) {
-          console.warn('[Upload] Failed to unlink local file (read-only filesystem):', fsUnlinkErr);
+        } catch {
+          return NextResponse.json({ success: false, message: 'File gagal dihapus dari penyimpanan.' }, { status: 500 });
         }
       }
     }

@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:audit": "node --experimental-sqlite --test src/tests/audit-fixes.test.cjs",
+    "test:workflow": "node src/tests/run-workflow-tests.cjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",

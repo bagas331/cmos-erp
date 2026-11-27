@@ -1989,200 +1989,48 @@ export async function updateStratStatus(
   userId: string,
   roleName?: string
 ): Promise<{ success: boolean; task?: any; spawnedTask?: any }> {
-  if (!supabase) {
-    const res = localStore.updateStratStatus(taskId, newStatus, userId);
-    return res;
+  if (!supabase) return localStore.updateStratStatus(taskId, newStatus, userId);
+  if (newStatus === 'APPROVED') {
+    const response = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/approve-strategic`, { method: 'POST' });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.success) throw new Error(result?.message || 'Gagal menyimpan approval Strategic.');
+    invalidateStoreCache('tasks');
+    const cached = localStore.getTasks().filter(task => task.id !== result.task.id && task.id !== result.spawnedTask.id);
+    localStore.setStore(localStore.STORE_KEYS.tasks, [...cached, result.task, result.spawnedTask]);
+    return result;
   }
-  const { data: currentTask } = await supabase.from('tasks').select('*').eq('id', taskId).single();
-  if (!currentTask) return { success: false };
 
+  const { data: currentTask, error: fetchError } = await supabase.from('tasks').select('*').eq('id', taskId).single();
+  if (fetchError) throw fetchError;
+  if (!currentTask) return { success: false };
   const { data: user } = await supabase.from('users').select('id, full_name, role_id, role_name').eq('id', userId).maybeSingle();
   const localUser = localStore.getUserById(userId);
   const effectiveRole = roleName || user?.role_name || localUser?.role_name;
-  const effectiveName = user?.full_name || localUser?.full_name || 'User';
-
-  // Authorization checks
   if (newStatus === 'IN_PROGRESS') {
-    const rawNotes = currentTask.notes || '';
-    let stratPicIds: string[] = [];
-    if (rawNotes.includes('[STRAT_PICS:')) {
-      const match = rawNotes.match(/\[STRAT_PICS:(\[[\s\S]*?\])\]/);
-      if (match) {
-        try { stratPicIds = JSON.parse(match[1]); } catch {}
-      }
+    const match = (currentTask.notes || '').match(/\[STRAT_PICS:(\[[\s\S]*?\])\]/);
+    const ids = match ? safeJsonParse<string[]>(match[1], []) : [];
+    const isAssigned = currentTask.strat_pic_id === userId || ids.includes(userId);
+    if (!effectiveRole || (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(effectiveRole) && !isAssigned)) {
+      throw new Error('Anda tidak memiliki izin untuk memulai pengerjaan strategi.');
     }
-    const isAssigned = currentTask.strat_pic_id === userId || stratPicIds.includes(userId);
-    const isAuthorized = effectiveRole && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(effectiveRole) || isAssigned);
-    if (!isAuthorized) {
-      throw new Error('Hanya Strategic PIC yang ditugaskan, Lead/Admin, atau AE yang dapat memulai pengerjaan strategi.');
-    }
-  } else if (newStatus === 'APPROVED') {
-    const rawNotes = currentTask.notes || '';
-    let stratPicIds: string[] = [];
-    if (rawNotes.includes('[STRAT_PICS:')) {
-      const match = rawNotes.match(/\[STRAT_PICS:(\[[\s\S]*?\])\]/);
-      if (match) {
-        try { stratPicIds = JSON.parse(match[1]); } catch {}
-      }
-    }
-    const isAssigned = currentTask.strat_pic_id === userId || stratPicIds.includes(userId);
-    const isAuthorized = effectiveRole && (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(effectiveRole) || (effectiveRole === 'REQUESTER' && currentTask.created_by === userId) || (effectiveRole === 'STRATEGIC_PIC' && isAssigned));
-    if (!isAuthorized) {
-      throw new Error(`User ${userId} tidak memiliki izin untuk menyetujui strategic concept.`);
-    }
-    // Idempotency: already approved
-    if (currentTask.status_strat === 'APPROVED') return { success: true, task: currentTask };
   }
-
   const wasApproved = currentTask.status_strat === 'APPROVED';
-
-  const updates: any = {
-    status_strat: newStatus,
-    requires_strategic_concept: true,
-    updated_at: new Date().toISOString()
+  const updates = {
+    status_strat: newStatus, requires_strategic_concept: true, updated_at: new Date().toISOString(),
+    ...(wasApproved ? { status_design: 'STRAT_PENDING', approved_at: null, spawned_design_task_id: null } : {}),
   };
-
-  if (newStatus === 'APPROVED') {
-    updates.status_design = 'DESIGN_APPROVED';
-    updates.approved_at = currentTask.approved_at || new Date().toISOString();
-  } else if (wasApproved) {
-    updates.status_design = 'STRAT_PENDING';
-    updates.approved_at = null;
-    updates.spawned_design_task_id = null;
-  }
-
-  let updateErr: any = null;
-  try {
-    const { error } = await supabase.from('tasks').update(updates).eq('id', taskId);
-    updateErr = error;
-  } catch (err: any) {
-    updateErr = err;
-  }
-  if (updateErr && (updateErr.code === 'PGRST204' || updateErr.message?.includes('column') || updateErr.details?.includes('column'))) {
-    const { is_mockup, pipeline_type, approved_at, spawned_design_task_id, ...safeUpdates } = updates;
-    const { error: fbErr } = await supabase.from('tasks').update(safeUpdates).eq('id', taskId);
-    if (fbErr) {
-      console.error('Supabase updateStratStatus fallback error:', fbErr);
-      throw new Error(fbErr.message || fbErr.details || 'Gagal update status strategic');
-    }
-  } else if (updateErr) {
-    console.error('Supabase updateStratStatus error:', updateErr);
-    throw new Error(updateErr.message || updateErr.details || 'Gagal update status strategic');
-  }
+  const { error } = await supabase.from('tasks').update(updates).eq('id', taskId);
+  if (error) throw error;
+  if (wasApproved && currentTask.spawned_design_task_id) await deleteTask(currentTask.spawned_design_task_id, userId);
   invalidateStoreCache('tasks');
-  try {
-    await addAuditLog('creative_tasks', taskId, newStatus === 'APPROVED' ? 'APPROVE' : 'STATUS_TRANSITION', userId, null, {
-      ...updates,
-      pipeline_type: 'STRATEGIC',
-    });
-  } catch (auditErr) {
-    console.warn('Audit log write error:', auditErr);
+  await addAuditLog('creative_tasks', taskId, 'STATUS_TRANSITION', userId, null, { ...updates, pipeline_type: 'STRATEGIC' });
+  localStore.updateStratStatus(taskId, newStatus, userId);
+  if (newStatus === 'IN_PROGRESS' && currentTask.created_by && currentTask.created_by !== userId) {
+    await sendNotificationsSafe([currentTask.created_by], 'Pengerjaan Strategic Dimulai',
+      `Strategic PIC (${user?.full_name || localUser?.full_name || 'User'}) telah memulai perumusan konsep strategi untuk ${currentTask.task_code}.`,
+      'info', `/dashboard/tasks?taskId=${taskId}&tab=details&pipeline=STRATEGIC`, taskId, userId);
   }
-
-  try {
-    localStore.updateStratStatus(taskId, newStatus, userId);
-    if (newStatus === 'APPROVED' && supabase) {
-      const spawned = localStore.getTasks().find(t => t.source_strategic_task_id === taskId);
-      if (spawned) {
-        try {
-          const spawnedAttachments = (spawned.attachments && spawned.attachments.length > 0)
-            ? spawned.attachments
-            : ((currentTask?.attachments) || []);
-          const rawNotes = spawned.notes || '';
-          const stratConceptTag = (spawned.strat_concept_link || currentTask?.strat_concept_link)
-            ? `[STRAT_CONCEPT:${JSON.stringify({ name: spawned.strat_concept_name || currentTask?.strat_concept_name || 'Strategic Concept Deck', link: spawned.strat_concept_link || currentTask?.strat_concept_link || '', submitted_at: spawned.strat_submitted_at || currentTask?.strat_submitted_at || '' })}]\n`
-            : '';
-          const notesWithConcept = (rawNotes.includes('[STRAT_CONCEPT:') || !stratConceptTag)
-            ? rawNotes
-            : `${stratConceptTag}${rawNotes}`.trim();
-
-          const finalSpawnedNotes = (spawnedAttachments.length > 0 && !notesWithConcept.includes('[ATTACHMENTS:'))
-            ? packAttachmentsIntoNotes(notesWithConcept, spawnedAttachments)
-            : notesWithConcept;
-
-          await supabase.from('tasks').upsert([{
-            id: spawned.id,
-            task_code: spawned.task_code,
-            client_id: spawned.client_id,
-            campaign_name: spawned.campaign_name,
-            content_type_id: spawned.content_type_id,
-            task_source: spawned.task_source,
-            platform: spawned.platform,
-            req_qty: spawned.req_qty,
-            output_qty: spawned.output_qty,
-            req_date: spawned.req_date,
-            due_date: spawned.due_date,
-            requires_strategic_concept: false,
-            status_strat: 'NOT_REQUIRED',
-            status_design: 'DESIGN_UNASSIGNED',
-            motion_readiness: spawned.motion_readiness,
-            pipeline_type: spawned.pipeline_type,
-            is_mockup: spawned.is_mockup,
-            notes: finalSpawnedNotes,
-            source_strategic_task_id: spawned.source_strategic_task_id || taskId,
-            created_by: spawned.created_by,
-            created_at: spawned.created_at,
-            updated_at: spawned.updated_at
-          }]);
-          await supabase.from('tasks').update({ spawned_design_task_id: spawned.id }).eq('id', taskId);
-        } catch (spErr) {
-          console.warn('Could not persist spawned design task to Supabase:', spErr);
-        }
-      }
-    } else if (wasApproved && newStatus !== 'APPROVED') {
-      const spawnedId = currentTask.spawned_design_task_id;
-      if (spawnedId) {
-        try {
-          await deleteTask(spawnedId, userId);
-        } catch (delErr) {
-          console.warn('Could not delete spawned design task during rollback:', delErr);
-        }
-      }
-    }
-  } catch (localErr) {
-    // Non-fatal fallback
-  }
-
-  const taskCode = currentTask?.task_code || taskId;
-  const campaignName = currentTask?.campaign_name || 'Request';
-  const actorName = effectiveName;
-
-  if (newStatus === 'IN_PROGRESS') {
-    if (currentTask.created_by && currentTask.created_by !== userId) {
-      await sendNotificationsSafe(
-        [currentTask.created_by],
-        'Pengerjaan Strategic Dimulai',
-        `Strategic PIC (${actorName}) telah memulai perumusan konsep strategi untuk ${taskCode} (${campaignName}).`,
-        'info',
-        `/dashboard/tasks?taskId=${taskId}&tab=details&pipeline=STRATEGIC`,
-        taskId,
-        userId
-      );
-    }
-  } else if (newStatus === 'APPROVED') {
-    const recipients = new Set<string>();
-    if (currentTask?.strat_pic_id) recipients.add(currentTask.strat_pic_id);
-    if (currentTask?.created_by) recipients.add(currentTask.created_by);
-    if (currentTask?.design_pic_id) recipients.add(currentTask.design_pic_id);
-
-    // Also notify leads
-    const { data: leadUsers } = await supabase.from('users').select('id').in('role_name', ['TEAM_LEAD', 'ADMIN']);
-    if (leadUsers) leadUsers.forEach((u: any) => recipients.add(u.id));
-    recipients.delete(userId);
-
-    await sendNotificationsSafe(
-      Array.from(recipients),
-      'Strategic Concept Disetujui (Selesai)',
-      `Konsep strategi ${taskCode} (${campaignName}) telah disetujui dalam pipeline Strategic.`,
-      'success',
-      `/dashboard/tasks?taskId=${taskId}&tab=details&pipeline=STRATEGIC`,
-      taskId,
-      userId
-    );
-  }
-
-  const finalSpawned = localStore.getTasks().find(t => t.source_strategic_task_id === taskId || t.id === currentTask?.spawned_design_task_id);
-  return { success: true, task: currentTask, spawnedTask: finalSpawned };
+  return { success: true, task: { ...currentTask, ...updates } };
 }
 
 export async function handoverStrategicTaskToGD(
@@ -3973,35 +3821,25 @@ export async function updateUser(
   return data as User;
 }
 
-export async function registerUser(email: string, fullName: string, passwordHash: string): Promise<boolean> {
-  if (typeof window !== 'undefined') {
-    try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, fullName, password: passwordHash }),
-      });
-      const json = await res.json().catch(() => null);
-      return Boolean(res.ok && json?.success);
-    } catch {
-      return false;
-    }
-  }
+export async function registerUser(email: string, fullName: string, password: string, token: string): Promise<boolean> {
+  const res = await fetch('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, fullName, password, token }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json?.message || 'Pendaftaran gagal.');
+  return Boolean(json?.success);
+}
 
-  if (!supabase) return false;
-  const avatar_initials = (fullName || email || '').trim().substring(0, 2).toUpperCase();
-  const { data, error } = await supabase.from('users')
-    .update({
-      full_name: fullName,
-      avatar_initials,
-      password_hash: passwordHash,
-      is_active: true,
-      is_registered: true,
-      updated_at: new Date().toISOString()
-    })
-    .eq('email', email.trim().toLowerCase())
-    .select();
-  return !error && !!(data && data.length > 0);
+export async function createUserInvitation(userId: string): Promise<{ token: string; email: string }> {
+  const res = await fetch('/api/auth/invite', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Gagal membuat undangan.');
+  return data;
 }
 
 export interface CreateStandaloneMotionInput {

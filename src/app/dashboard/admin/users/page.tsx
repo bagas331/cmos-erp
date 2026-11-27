@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { getUsers, createUser, deleteUser, updateUserRole } from '@/lib/supabase-store';
+import { getUsers, createUser, createUserInvitation, deleteUser, updateUserRole } from '@/lib/supabase-store';
 import { ROLE_COLORS, ROLE_LABELS, ROLE_DESCRIPTIONS } from '@/lib/constants';
 import { User, RoleName } from '@/lib/types';
 import {
@@ -165,9 +165,11 @@ export default function UsersPage() {
           ? createFormData.daily_capacity_points
           : 0,
       };
-      await createUser(finalData);
+      const created = await createUser(finalData);
+      if (!created) throw new Error('Gagal membuat akun.');
+      const invitation = await createUserInvitation(created.id);
 
-      const link = `${window.location.origin}/register?email=${encodeURIComponent(createFormData.email)}`;
+      const link = `${window.location.origin}/register?email=${encodeURIComponent(invitation.email)}&token=${encodeURIComponent(invitation.token)}`;
       setInviteLink(link);
       await refresh();
     } catch (err: any) {
@@ -514,6 +516,18 @@ export default function UsersPage() {
 
                     <td className="text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        {canManage && u.is_registered === false && (u.role_name !== 'ADMIN' || user?.role_name === 'ADMIN') && (
+                          <button className="btn-ghost text-xs" disabled={isCreating} onClick={async () => {
+                            setIsCreating(true);
+                            try {
+                              const invitation = await createUserInvitation(u.id);
+                              setShowCreateModal(true);
+                              setInviteLink(`${window.location.origin}/register?email=${encodeURIComponent(invitation.email)}&token=${encodeURIComponent(invitation.token)}`);
+                            } catch (error) {
+                              setFeedbackMessage({ type: 'error', text: error instanceof Error ? error.message : 'Gagal membuat undangan.' });
+                            } finally { setIsCreating(false); }
+                          }}>Buat Tautan Undangan</button>
+                        )}
                         {canManage && (
                           u.role_name === 'ADMIN' ? (
                             <span
@@ -817,7 +831,7 @@ export default function UsersPage() {
                   <div>
                     <h3 className="font-semibold text-[var(--text-primary)]">Akun Menunggu Aktivasi</h3>
                     <p className="text-sm text-[var(--text-secondary)] mt-1">
-                      User telah didaftarkan ke sistem. Bagikan tautan undangan registrasi ini kepada user untuk menyelesaikan pembuatan password.
+                      User telah didaftarkan ke sistem. Bagikan tautan undangan registrasi ini kepada user untuk menyelesaikan pembuatan password. Tautan berlaku 24 jam dan hanya dapat digunakan sekali.
                     </p>
                   </div>
                 </div>

@@ -38,10 +38,10 @@ import {
   User, Clock, Tag, Send, RotateCcw, CheckCircle2, Undo2, Play, Edit3,
   AlertTriangle, AlertCircle, FileText, ExternalLink, ArrowRight, Download,
   MessageSquare, Loader2, Sparkles, Presentation, Film, GripVertical,
-  MessageCircle, CornerDownRight, Check, Paperclip, Image as ImageIcon,
+  MessageCircle, CornerDownRight, Paperclip, Image as ImageIcon,
   Video as VideoIcon, Maximize2, Eye, FileVideo, XCircle,
   FolderCheck, Calendar, ChevronLeft, TrendingUp, Layers, CheckCheck, RefreshCw, Archive,
-  Compass, ShoppingBag, Share2, Copy, ArrowUpDown
+  Compass, ShoppingBag, ArrowUpDown
 } from 'lucide-react';
 import { downloadCSV } from '@/lib/export';
 import { TaskChatSection } from '@/components/task-chat-section';
@@ -835,9 +835,6 @@ function TasksPageContent() {
           if (col.status === 'STRAT_IN_PROGRESS') return t.status_strat === 'IN_PROGRESS';
           if (col.status === 'STRAT_REVIEW') return t.status_strat === 'REVIEW';
           if (col.status === 'STRAT_REVISION') return t.status_strat === 'REVISION';
-          if (col.status === 'APPROVED') {
-            return t.status_strat === 'APPROVED' && !t.spawned_design_task_id && !tasks.some(st => st.source_strategic_task_id === t.id);
-          }
           return false;
         }
         if (isWeekly) {
@@ -1596,9 +1593,6 @@ function TasksPageContent() {
                     }
                     if (col.status === 'STRAT_REVISION') {
                       return t.status_strat === 'REVISION';
-                    }
-                    if (col.status === 'APPROVED') {
-                      return t.status_strat === 'APPROVED' && !t.spawned_design_task_id && !tasks.some(st => st.source_strategic_task_id === t.id);
                     }
                     return false;
                   }
@@ -4675,7 +4669,6 @@ function TaskDetailModal({
   onHandoverToOperator?: (taskId: string) => void; onArchive?: (taskId: string) => void; initialTab?: 'details' | 'chat';
   onForwardToMotion?: (taskId: string, requireConfirmation?: boolean) => Promise<boolean>; isForwardingMotion?: boolean;
 }) {
-  const [copiedLink, setCopiedLink] = useState(false);
   const [commentCount, setCommentCount] = useState<number>(task?.comments?.length || 0);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -4752,22 +4745,6 @@ function TaskDetailModal({
               <span>SLA: {task.operational_excellence ? EXCELLENCE_LABELS[task.operational_excellence] : `${task.sla_working_days ?? 2} Hari Kerja`}</span>
             </div>
 
-            {/* Copy / Share Link */}
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined') {
-                  navigator.clipboard.writeText(`${window.location.origin}/dashboard/tasks?code=${task.task_code}`);
-                  setCopiedLink(true);
-                  setTimeout(() => setCopiedLink(false), 2000);
-                }
-              }}
-              className="p-1.5 rounded-md border border-[var(--border-primary)] bg-[var(--bg-tertiary)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors flex items-center gap-1 text-xs font-medium cursor-pointer"
-              title="Salin Link Tiket"
-            >
-              {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Share2 className="w-3.5 h-3.5" />}
-              {copiedLink && <span className="text-[10px] text-emerald-500 hidden md:inline">Tersalin</span>}
-            </button>
 
             {/* Close button */}
             <button 
@@ -4829,20 +4806,6 @@ function TaskDetailModal({
                     <Edit3 className="w-3 h-3 text-blue-500" /> Edit Brief
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (typeof window !== 'undefined') {
-                      navigator.clipboard.writeText(`${window.location.origin}/dashboard/tasks?code=${task.task_code}`);
-                      setCopiedLink(true);
-                      setTimeout(() => setCopiedLink(false), 2000);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-[var(--bg-tertiary)] hover:bg-[var(--bg-hover)] border border-[var(--border-primary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                >
-                  <Copy className="w-3 h-3 text-[var(--text-muted)]" /> 
-                  {copiedLink ? 'Tersalin!' : 'Copy Link'}
-                </button>
                 {effectiveStratLink && (
                   <a
                     href={sanitizeUrl(effectiveStratLink)}

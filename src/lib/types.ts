@@ -150,6 +150,7 @@ export interface TaskAttachment {
   section: AttachmentSection;
   uploaded_at: string;
   uploaded_by?: string;
+  delete_token?: string;
 }
 
 export interface CreativeTask {

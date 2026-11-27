@@ -209,15 +209,13 @@ export type StrategicKanbanStatus =
   | 'STRAT_PENDING'
   | 'STRAT_IN_PROGRESS'
   | 'STRAT_REVIEW'
-  | 'STRAT_REVISION'
-  | 'APPROVED';
+  | 'STRAT_REVISION';
 
 export const STRATEGIC_KANBAN_COLUMNS: { status: StrategicKanbanStatus; label: string; color: string }[] = [
   { status: 'STRAT_PENDING', label: 'Brief In', color: '#a855f7' },
   { status: 'STRAT_IN_PROGRESS', label: 'In Progress', color: '#06b6d4' },
   { status: 'STRAT_REVIEW', label: 'Submit', color: '#3b82f6' },
   { status: 'STRAT_REVISION', label: 'Revision', color: '#f59e0b' },
-  { status: 'APPROVED', label: 'Approved', color: '#22c55e' },
 ];
 
 export const GD_MOCKUP_KANBAN_COLUMNS: { status: DesignStatus; label: string; color: string }[] = [

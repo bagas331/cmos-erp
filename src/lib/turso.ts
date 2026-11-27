@@ -423,7 +423,7 @@ function serializeValueForTable(table: string, col: string, val: unknown): unkno
   return val;
 }
 
-function deserializeRowForTable(table: string, rawRow: Record<string, string | null>): Record<string, unknown> {
+export function deserializeRowForTable(table: string, rawRow: Record<string, string | null>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const jsonCols = JSON_COLUMNS[table];
   const boolCols = BOOLEAN_COLUMNS[table];
@@ -592,6 +592,47 @@ export async function ensureTursoSchema(): Promise<boolean> {
       });
   }
   return schemaInitPromise;
+}
+
+/** Hrana conditional batch: commit only if every statement succeeds. */
+export async function executeTursoTransaction(statements: TursoRawStatement[]): Promise<TursoPipelineStepResult[]> {
+  const cfg = getTursoConfig();
+  if (!cfg || !await ensureTursoSchema()) throw new Error('Database belum tersedia.');
+  const steps = [
+    { stmt: { sql: 'BEGIN IMMEDIATE', args: [] as unknown[] }, condition: undefined as unknown },
+    ...statements.map((statement, index) => ({
+      stmt: { sql: statement.sql, args: (statement.args || []).map(toTursoArg) },
+      condition: { type: 'ok', step: index },
+    })),
+  ];
+  const commitIndex = steps.length;
+  steps.push({ stmt: { sql: 'COMMIT', args: [] }, condition: { type: 'ok', step: commitIndex - 1 } });
+  steps.push({ stmt: { sql: 'ROLLBACK', args: [] }, condition: { type: 'and', conds: [
+    { type: 'ok', step: 0 }, { type: 'not', cond: { type: 'ok', step: commitIndex } },
+  ] } });
+  const response = await fetch(`${cfg.httpUrl}/v2/pipeline`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requests: [{ type: 'batch', batch: { steps } }, { type: 'close' }] }),
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) throw new Error('Transaksi database gagal. Silakan coba lagi.');
+  type StatementResult = { cols: { name: string }[]; rows: { type: string; value?: string }[][]; affected_row_count: number; last_insert_rowid?: string };
+  const json = await response.json() as { results?: { type: string; response?: { result?: { step_results: (StatementResult | null)[]; step_errors: ({ message: string } | null)[] } } }[] };
+  const result = json.results?.[0]?.response?.result;
+  if (!result || result.step_errors.some(Boolean) || !result.step_results[commitIndex]) {
+    throw new Error('Transaksi database gagal atau belum dapat dikonfirmasi. Silakan muat ulang.');
+  }
+  return result.step_results.slice(1, commitIndex).map(step => {
+    if (!step) throw new Error('Hasil transaksi tidak lengkap.');
+    const cols = step.cols.map(column => column.name);
+    return {
+      cols,
+      rows: step.rows.map(cells => Object.fromEntries(cols.map((col, index) => [col, cells[index]?.type === 'null' ? null : String(cells[index]?.value ?? '')]))),
+      affectedRowCount: step.affected_row_count,
+      lastInsertRowid: step.last_insert_rowid || null,
+    };
+  });
 }
 
 // ============================================================

@@ -130,7 +130,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.warn("API login unreachable, attempting local offline store:", err);
     }
 
-    // Offline fallback (only when API is unconfigured 503 or unreachable): strictly match exact user password_hash
+    if (process.env.NEXT_PUBLIC_TURSO_ENABLED === 'true' || process.env.NODE_ENV === 'production') return false;
+
+    // Offline demo fallback is available only without a configured backend in development.
     try {
       const { getUsers } = await import('./supabase-store');
       const allUsers = await getUsers();

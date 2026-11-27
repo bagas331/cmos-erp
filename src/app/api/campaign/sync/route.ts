@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
     // Rate limiting to prevent abuse
     const ip = req.headers.get('x-forwarded-for') || '127.0.0.1';
     const rateLimitKey = `sync_post_${authUser.id}_${ip}`;
-    if (!checkRateLimit(rateLimitKey, 10, 60)) {
+    if (!checkRateLimit(rateLimitKey, 10, 60_000).allowed) {
       return NextResponse.json(
         { success: false, message: 'Terlalu banyak permintaan. Silakan tunggu beberapa saat.' },
         { status: 429 }
