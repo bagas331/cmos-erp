@@ -59,24 +59,36 @@ function renderInlineTokens(text: string): React.ReactNode[] {
 }
 
 /**
- * Renders safe structured blocks (paragraphs & bullet/numbered lists)
+ * Renders safe structured blocks (headings, paragraphs & bullet/numbered lists)
  */
 function FormattedAnswer({ content }: { content: string }) {
   const lines = content.split('\n');
   const blocks: React.ReactNode[] = [];
   let listItems: string[] = [];
+  let listType: 'ul' | 'ol' | null = null;
   let blockKey = 0;
 
   const flushList = () => {
     if (listItems.length === 0) return;
-    blocks.push(
-      <ul key={`ul-${blockKey++}`}>
-        {listItems.map((item, idx) => (
-          <li key={idx}>{renderInlineTokens(item)}</li>
-        ))}
-      </ul>
-    );
+    if (listType === 'ol') {
+      blocks.push(
+        <ol key={`ol-${blockKey++}`}>
+          {listItems.map((item, idx) => (
+            <li key={idx}>{renderInlineTokens(item)}</li>
+          ))}
+        </ol>
+      );
+    } else {
+      blocks.push(
+        <ul key={`ul-${blockKey++}`}>
+          {listItems.map((item, idx) => (
+            <li key={idx}>{renderInlineTokens(item)}</li>
+          ))}
+        </ul>
+      );
+    }
     listItems = [];
+    listType = null;
   };
 
   for (const rawLine of lines) {
@@ -86,12 +98,29 @@ function FormattedAnswer({ content }: { content: string }) {
       continue;
     }
 
+    const headingMatch = trimmed.match(/^(#{2,4})\s+(.*)$/);
+    if (headingMatch) {
+      flushList();
+      const level = headingMatch[1].length;
+      const headingText = headingMatch[2].trim();
+      if (level <= 3) {
+        blocks.push(<h3 key={`h3-${blockKey++}`}>{renderInlineTokens(headingText)}</h3>);
+      } else {
+        blocks.push(<h4 key={`h4-${blockKey++}`}>{renderInlineTokens(headingText)}</h4>);
+      }
+      continue;
+    }
+
     const bulletMatch = trimmed.match(/^[-*•]\s+(.*)$/);
     const orderedMatch = trimmed.match(/^\d+[.)]\s+(.*)$/);
 
     if (bulletMatch) {
+      if (listType === 'ol') flushList();
+      listType = 'ul';
       listItems.push(bulletMatch[1]);
     } else if (orderedMatch) {
+      if (listType === 'ul') flushList();
+      listType = 'ol';
       listItems.push(orderedMatch[1]);
     } else {
       flushList();

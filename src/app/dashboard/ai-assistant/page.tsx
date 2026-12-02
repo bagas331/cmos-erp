@@ -27,28 +27,28 @@ import { AiMessageBubble } from '@/components/ai/AiMessageBubble';
 
 const QUICK_PROMPTS = [
   {
-    label: 'Ringkasan Pipeline',
-    prompt: 'Berapa total task aktif, selesai, dan overdue saat ini per pipeline?',
+    label: 'Diagnosa Bottleneck',
+    prompt: 'Analisis bottleneck di seluruh pipeline bulan ini, tahap paling menumpuk, aging overdue, dan rekomendasinya.',
   },
   {
-    label: 'Task Overdue',
-    prompt: 'Tampilkan daftar task kreatif dan motion yang sedang overdue saat ini.',
+    label: 'Tren MoM & Rework',
+    prompt: 'Bandingkan performa November vs Desember 2026 (volume, completion rate, rework rate) serta campaign paling banyak revisi.',
   },
   {
-    label: 'Produktivitas Tim',
-    prompt: 'Siapa designer dan motion PIC paling produktif berdasarkan jumlah task selesai?',
+    label: 'Efisiensi & Produktivitas',
+    prompt: 'Evaluasi produktivitas designer & motion PIC berdasarkan poin, on-time submission, first-time right rate, dan wasted hours.',
   },
   {
-    label: 'Beban Kerja & Kapasitas',
-    prompt: 'Ringkas beban kerja aktif dan persentase utilisasi kapasitas setiap anggota tim.',
+    label: 'Adopsi Aset Operator',
+    prompt: 'Bagaimana tingkat adopsi aset final oleh Operator (READY vs IN_USE vs USED) serta brand mana yang masih menumpuk READY?',
   },
   {
-    label: 'Top Clients / Brands',
-    prompt: 'Client atau brand mana saja yang memiliki total request terbanyak?',
+    label: 'Audit SLA & Brand',
+    prompt: 'Analisis performa SLA (EXCELLENCE, GOOD, BAD) per brand dan platform, beserta isu mingguan yang memengaruhinya.',
   },
   {
-    label: 'Performa SLA',
-    prompt: 'Bagaimana ringkasan performa SLA (Excellence, Good, Bad) dan isu mingguan terbaru?',
+    label: 'Konteks & Alur CMOS',
+    prompt: 'Jelaskan alur kerja 4 pipeline CMOS, aturan partisi mingguan & auto-archive, serta bagaimana AI menghitung produktivitas.',
   },
 ];
 
@@ -800,11 +800,11 @@ export default function AiAssistantPage() {
                   className="text-[18px] font-semibold tracking-tight"
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  Tanyakan data operasional CMOS ERP
+                  CMOS Senior Data Analyst Assistant
                 </h2>
                 <p className="ai-empty-desc">
-                  Asisten analitik read-only berbasis Gemini API untuk menanyakan status task,
-                  motion pipeline, beban kerja tim, produktivitas, klien, hingga performa SLA.
+                  Asisten analitik read-only yang memahami alur 4 pipeline CMOS dan mampu menganalisis
+                  KPI, bottleneck, tren MoM, rework, efisiensi jam kerja, SLA, hingga adopsi aset Operator.
                 </p>
               </div>
 
@@ -897,7 +897,7 @@ export default function AiAssistantPage() {
                 onChange={(e) => setInputValue(e.target.value)}
                 onKeyDown={handleKeyDown}
                 disabled={isSending}
-                placeholder="Tanyakan soal task, motion, beban kerja tim, klien, SLA, atau produktivitas..."
+                placeholder="Minta analisis bottleneck, tren MoM, produktivitas, SLA, adopsi operator, atau alur CMOS..."
                 className="ai-composer-textarea"
               />
               <button

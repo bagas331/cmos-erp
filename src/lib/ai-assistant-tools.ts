@@ -26,9 +26,19 @@ import {
   isMotionPostponedOrCancelled,
 } from '@/lib/task-status';
 import { isTaskOverdue } from '@/lib/archive-engine';
-import { DIFFICULTY_WEIGHTS, MOTION_DIFFICULTY_WEIGHTS, ROLE_LABELS } from '@/lib/constants';
+import { MOTION_DIFFICULTY_WEIGHTS, ROLE_LABELS } from '@/lib/constants';
 import { AiQueryTrace } from '@/lib/ai-assistant-types';
-import { MotionTask, TaskWithRelations, User } from '@/lib/types';
+import { User } from '@/lib/types';
+import {
+  analyzeOperationalKpis,
+  analyzeOperatorAndCampaignUsage,
+  analyzeTeamProductivityMetrics,
+  isStandaloneMotionParent,
+  matchesYearMonth,
+  resolveCreativePipeline,
+  resolveDesignWeight,
+  resolveMotionDueDate,
+} from '@/lib/ai-analytics-engine';
 
 export interface GeminiFunctionDeclaration {
   name: string;
@@ -105,7 +115,7 @@ export const AI_TOOL_DECLARATIONS: GeminiFunctionDeclaration[] = [
         },
         priority: {
           type: 'STRING',
-          description: 'Priority filter: HIGH, MEDIUM, LOW.',
+          description: 'Priority filter: URGENT, HIGH, MEDIUM, LOW.',
         },
         archived_scope: {
           type: 'STRING',
@@ -271,8 +281,8 @@ export const AI_TOOL_DECLARATIONS: GeminiFunctionDeclaration[] = [
       properties: {
         stage: {
           type: 'STRING',
-          description: 'Filter by revision stage: STRAT, DESIGN, or MOTION.',
-          enum: ['STRAT', 'DESIGN', 'MOTION'],
+          description: 'Filter by revision stage: STRATEGIC, DESIGN, or MOTION.',
+          enum: ['STRATEGIC', 'DESIGN', 'MOTION'],
         },
         task_code: {
           type: 'STRING',
@@ -375,44 +385,99 @@ export const AI_TOOL_DECLARATIONS: GeminiFunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'analyze_operational_kpis',
+    description:
+      'Run full Data Analyst aggregation and bottleneck diagnostics across ALL matching CMOMS records (no truncation bias). Computes completion rate, overdue rate & aging backlog, output fulfillment, rework/first-pass yield rate, top revision reasons, SLA Excellence/Good/Bad pass rates, active stage bottleneck distribution, dimensional breakdown (by pipeline, campaign, client, platform, content_type, week W1-W4, studio, pic, or sla), and optional Month-over-Month (MoM) comparison.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        year: {
+          type: 'NUMBER',
+          description: 'Optional year filter (e.g., 2026).',
+        },
+        month: {
+          type: 'NUMBER',
+          description: 'Optional month filter 1-12 (e.g., 12 for December).',
+        },
+        pipeline_type: {
+          type: 'STRING',
+          description: 'Pipeline scope: ALL, STRATEGIC, GD_MOCKUP, GD_NON_MOCKUP, or MOTION (default ALL).',
+          enum: ['ALL', 'STRATEGIC', 'GD_MOCKUP', 'GD_NON_MOCKUP', 'MOTION'],
+        },
+        group_by: {
+          type: 'STRING',
+          description: 'Dimension to break down metrics by: pipeline, campaign, client, platform, content_type, week, studio, pic, or sla.',
+          enum: ['pipeline', 'campaign', 'client', 'platform', 'content_type', 'week', 'studio', 'pic', 'sla'],
+        },
+        include_archived: {
+          type: 'BOOLEAN',
+          description: 'Whether to include archived tasks in historical/completed KPI calculation (default true).',
+        },
+        compare_previous_month: {
+          type: 'BOOLEAN',
+          description: 'When month is provided, set true to compute Month-over-Month (MoM) deltas vs the previous month.',
+        },
+      },
+    },
+  },
+  {
+    name: 'analyze_team_productivity_metrics',
+    description:
+      'Analyze deep designer and motion PIC productivity using the official CMOMS Productivity Engine (8h/day 40h/week standard capacity, GD 35 pts/wk & Motion 30 pts/wk target, active vs review wait vs revision wasted vs idle hours, on-time submission rate, first-time right rate, points/hour, and efficiency ratings OPTIMAL/BALANCED/AVAILABLE/OVERLOAD).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        year: {
+          type: 'NUMBER',
+          description: 'Optional year filter (e.g., 2026).',
+        },
+        month: {
+          type: 'NUMBER',
+          description: 'Optional month filter 1-12.',
+        },
+        week: {
+          type: 'STRING',
+          description: 'Optional week bucket: all, W1, W2, W3, W4, or LAST_7_DAYS.',
+          enum: ['all', 'W1', 'W2', 'W3', 'W4', 'LAST_7_DAYS'],
+        },
+        team_type: {
+          type: 'STRING',
+          description: 'Team scope: ALL, GD, or MOTION (default ALL).',
+          enum: ['ALL', 'GD', 'MOTION'],
+        },
+        member_name: {
+          type: 'STRING',
+          description: 'Optional partial case-insensitive team member filter.',
+        },
+      },
+    },
+  },
+  {
+    name: 'analyze_operator_and_campaign_usage',
+    description:
+      'Analyze final asset handover and Operator usage adoption (READY, IN_USE, USED) across Graphic Design & Motion deliverables, approval-to-used turnaround hours, breakdown by client/brand, and optional Google Sheets Campaign Usage sync status.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        source_type: {
+          type: 'STRING',
+          description: 'Deliverable source filter: ALL, GRAPHIC_DESIGN, or MOTION.',
+          enum: ['ALL', 'GRAPHIC_DESIGN', 'MOTION'],
+        },
+        operator_status: {
+          type: 'STRING',
+          description: 'Status filter: ALL, READY, IN_USE, or USED.',
+          enum: ['ALL', 'READY', 'IN_USE', 'USED'],
+        },
+        include_sheets_summary: {
+          type: 'BOOLEAN',
+          description: 'Include read-only Google Sheets Campaign Usage connection summary (default true).',
+        },
+      },
+    },
+  },
 ];
-
-function extractYearMonth(dateStr: string | null | undefined): { year: number; month: number } | null {
-  if (!dateStr) return null;
-  const clean = String(dateStr).trim();
-  const match = clean.match(/^(\d{4})-(\d{2})/);
-  if (match) {
-    return { year: parseInt(match[1], 10), month: parseInt(match[2], 10) };
-  }
-  const parsed = new Date(clean);
-  if (isNaN(parsed.getTime())) return null;
-  return { year: parsed.getFullYear(), month: parsed.getMonth() + 1 };
-}
-
-function matchesYearMonth(
-  dateCandidates: (string | null | undefined)[],
-  year?: number,
-  month?: number
-): boolean {
-  if (!year && !month) return true;
-  const firstValid = dateCandidates.find((d) => Boolean(d && String(d).trim()));
-  const ym = extractYearMonth(firstValid);
-  if (!ym) return false;
-  if (year && ym.year !== Number(year)) return false;
-  if (month && ym.month !== Number(month)) return false;
-  return true;
-}
-
-function inferPipeline(task: TaskWithRelations): string {
-  if (task.pipeline_type) return task.pipeline_type;
-  if (task.requires_strategic_concept && task.status_strat !== 'NOT_REQUIRED') return 'STRATEGIC';
-  if (task.task_source === 'ECOMMERCE' || task.is_mockup === false) return 'GD_NON_MOCKUP';
-  return 'GD_MOCKUP';
-}
-
-function getMotionEffectiveDueDate(mt: MotionTask, parentTask?: TaskWithRelations): string | null {
-  return mt.due_date || mt.apply_date || mt.period_end || parentTask?.due_date || null;
-}
 
 function sanitizeParams(args: Record<string, unknown>): Record<string, unknown> {
   const clean: Record<string, unknown> = {};
@@ -456,13 +521,15 @@ export async function executeAiTool(
 
       const taskMap = new Map(allTasks.map((t) => [t.id, t]));
 
-      const filteredTasks = allTasks.filter((t) =>
-        matchesYearMonth([t.due_date, t.req_date, t.approved_at, t.created_at], year, month)
+      const filteredTasks = allTasks.filter(
+        (t) =>
+          !isStandaloneMotionParent(t) &&
+          matchesYearMonth([t.due_date, t.req_date, t.approved_at, t.created_at], year, month)
       );
       const filteredMotions = allMotions.filter((m) => {
         const parent = m.task_id ? taskMap.get(m.task_id) : undefined;
         return matchesYearMonth(
-          [getMotionEffectiveDueDate(m, parent), m.approved_at, m.created_at],
+          [resolveMotionDueDate(m, parent), m.approved_at, m.created_at],
           year,
           month
         );
@@ -470,7 +537,7 @@ export async function executeAiTool(
 
       const pipelines = ['STRATEGIC', 'GD_MOCKUP', 'GD_NON_MOCKUP'] as const;
       const pipelineBreakdown = pipelines.map((p) => {
-        const items = filteredTasks.filter((t) => inferPipeline(t) === p);
+        const items = filteredTasks.filter((t) => resolveCreativePipeline(t) === p);
         const active = items.filter((t) => isTaskActive(t));
         const done = items.filter((t) => isTaskDone(t));
         const archived = items.filter((t) => isTaskArchived(t));
@@ -490,7 +557,7 @@ export async function executeAiTool(
       const motionArchived = filteredMotions.filter((m) => isMotionArchived(m));
       const motionOverdue = motionActive.filter((m) => {
         const parent = m.task_id ? taskMap.get(m.task_id) : undefined;
-        return isTaskOverdue(getMotionEffectiveDueDate(m, parent), m.status_motion);
+        return isTaskOverdue(resolveMotionDueDate(m, parent), m.status_motion);
       });
 
       const slaEvaluated = filteredTasks.filter((t) => Boolean(t.operational_excellence));
@@ -551,10 +618,11 @@ export async function executeAiTool(
       const archivedScope = String(args.archived_scope || 'all').toLowerCase();
 
       let filtered = allTasks.filter((t) => {
+        if (!args.search && isStandaloneMotionParent(t)) return false;
         if (archivedScope === 'active' && isTaskArchived(t)) return false;
         if (archivedScope === 'archived' && !isTaskArchived(t)) return false;
 
-        if (args.pipeline_type && inferPipeline(t) !== String(args.pipeline_type).toUpperCase()) {
+        if (args.pipeline_type && resolveCreativePipeline(t) !== String(args.pipeline_type).toUpperCase()) {
           return false;
         }
         if (args.status_design && t.status_design !== String(args.status_design).toUpperCase()) {
@@ -623,7 +691,7 @@ export async function executeAiTool(
 
       const rows = filtered.map((t) => ({
         task_code: t.task_code,
-        pipeline: inferPipeline(t),
+        pipeline: resolveCreativePipeline(t),
         client: t.client_name || '-',
         campaign: t.campaign_name || '-',
         content_type: t.content_type_name || '-',
@@ -678,7 +746,7 @@ export async function executeAiTool(
         const clientName =
           parent?.client_name || (m.client_id ? clientMap.get(m.client_id) : undefined) || 'Unknown';
         const picName = m.motion_pic_id ? userMap.get(m.motion_pic_id) || 'Unknown' : 'Unassigned';
-        const dueDate = getMotionEffectiveDueDate(m, parent);
+        const dueDate = resolveMotionDueDate(m, parent);
         const taskCode = parent?.task_code || `MOT-${m.id.slice(0, 8).toUpperCase()}`;
         const campaign = m.campaign_type || parent?.campaign_name || '-';
         const platform = m.platform || parent?.platform || '-';
@@ -787,13 +855,14 @@ export async function executeAiTool(
       const nameFilter = args.member_name ? String(args.member_name).toLowerCase() : undefined;
 
       // Never include password_hash or inactive accounts
+      const creativeTasks = allTasks.filter((t) => !isStandaloneMotionParent(t));
       const members = allUsers
         .filter((u: User) => u.is_active !== false)
         .filter((u) => (!roleFilter ? true : u.role_name === roleFilter))
         .filter((u) => (!nameFilter ? true : u.full_name.toLowerCase().includes(nameFilter)));
 
       const rows = members.map((u) => {
-        const assignedCreative = allTasks.filter((t) => {
+        const assignedCreative = creativeTasks.filter((t) => {
           if (u.role_name === 'STRATEGIC_PIC') {
             return t.strat_pic_id === u.id || (t.strat_pic_ids || []).includes(u.id);
           }
@@ -821,7 +890,7 @@ export async function executeAiTool(
 
         const activePoints =
           activeCreative.reduce(
-            (sum, t) => sum + (t.design_difficulty ? DIFFICULTY_WEIGHTS[t.design_difficulty] || 2 : 2),
+            (sum, t) => sum + resolveDesignWeight(t.design_difficulty),
             0
           ) +
           activeMotion.reduce(
@@ -831,7 +900,7 @@ export async function executeAiTool(
 
         const completedPoints =
           doneCreative.reduce(
-            (sum, t) => sum + (t.design_difficulty ? DIFFICULTY_WEIGHTS[t.design_difficulty] || 2 : 2),
+            (sum, t) => sum + resolveDesignWeight(t.design_difficulty),
             0
           ) +
           doneMotion.reduce(
@@ -904,7 +973,9 @@ export async function executeAiTool(
       }
 
       const clientSummary = filteredClients.map((c) => {
-        const cTasks = allTasks.filter((t) => t.client_id === c.id && !isTaskPostponedOrCancelled(t));
+        const cTasks = allTasks.filter(
+          (t) => !isStandaloneMotionParent(t) && t.client_id === c.id && !isTaskPostponedOrCancelled(t)
+        );
         const cMotions = allMotions.filter((m) => {
           if (isMotionPostponedOrCancelled(m)) return false;
           const parent = m.task_id ? taskMap.get(m.task_id) : undefined;
@@ -1007,13 +1078,14 @@ export async function executeAiTool(
     }
 
     if (toolName === 'query_task_revisions') {
-      const stageFilter = typeof args.stage === 'string' ? args.stage.toUpperCase() : undefined;
+      const rawStage = typeof args.stage === 'string' ? args.stage.toUpperCase() : undefined;
+      const stageFilter = rawStage === 'STRAT' ? 'STRATEGIC' : rawStage;
       const taskCodeFilter = typeof args.task_code === 'string' ? args.task_code.toLowerCase() : undefined;
       const reasonFilter = typeof args.reason_category === 'string' ? args.reason_category.toLowerCase() : undefined;
       const searchFilter = typeof args.search === 'string' ? args.search.toLowerCase() : undefined;
       const limit = Math.min(Math.max(Number(args.limit) || 40, 1), 100);
 
-      const [revRes, tasks, users] = await Promise.all([
+      const [revRes, tasks, motions, users] = await Promise.all([
         executeTursoQuery({
           table: 'task_revisions',
           op: 'select',
@@ -1021,21 +1093,25 @@ export async function executeAiTool(
           limitCount: 300,
         }),
         getAllTasksWithRelations(),
+        getMotionTasks(),
         getUsers(),
       ]);
 
       const taskMap = new Map(tasks.map((t) => [t.id, t]));
+      const motionMap = new Map(motions.map((m) => [m.id, m]));
       const userMap = new Map(users.map((u) => [u.id, u.full_name]));
       const rows = (revRes.data || []) as Record<string, any>[];
 
       const filtered = rows
         .map((r) => {
           const unpacked = unpackRevisionData(r);
-          const parentTask = taskMap.get(String(r.task_id || ''));
+          const rawId = String(r.task_id || '');
+          const linkedMotion = motionMap.get(rawId);
+          const parentTask = taskMap.get(rawId) || (linkedMotion?.task_id ? taskMap.get(linkedMotion.task_id) : undefined);
           return {
             id: r.id,
-            task_code: parentTask?.task_code || r.task_id,
-            campaign_name: parentTask?.campaign_name || '-',
+            task_code: parentTask?.task_code || (linkedMotion ? `MOT-${linkedMotion.id.slice(0, 8).toUpperCase()}` : r.task_id),
+            campaign_name: parentTask?.campaign_name || linkedMotion?.campaign_type || '-',
             stage: unpacked.stage || r.stage,
             revision_number: unpacked.revision_number ?? r.revision_number ?? 1,
             reason_category: unpacked.reason_category || '-',
@@ -1080,7 +1156,7 @@ export async function executeAiTool(
       const searchFilter = typeof args.search === 'string' ? args.search.toLowerCase() : undefined;
       const limit = Math.min(Math.max(Number(args.limit) || 40, 1), 100);
 
-      const [tcRes, legacyCommentsRes, tasks, users] = await Promise.all([
+      const [tcRes, legacyCommentsRes, tasks, motions, users] = await Promise.all([
         executeTursoQuery({
           table: 'task_comments',
           op: 'select',
@@ -1094,10 +1170,12 @@ export async function executeAiTool(
           limitCount: 150,
         }),
         getAllTasksWithRelations(),
+        getMotionTasks(),
         getUsers(),
       ]);
 
       const taskMap = new Map(tasks.map((t) => [t.id, t]));
+      const motionMap = new Map(motions.map((m) => [m.id, m]));
       const userMap = new Map(users.map((u) => [u.id, u.full_name]));
 
       const rawCombined = [
@@ -1109,7 +1187,9 @@ export async function executeAiTool(
         .filter((c) => !c.is_deleted)
         .map((c) => {
           const unpacked = unpackCommentData(c);
-          const parentTask = taskMap.get(String(c.task_id || ''));
+          const rawId = String(c.task_id || '');
+          const linkedMotion = motionMap.get(rawId);
+          const parentTask = taskMap.get(rawId) || (linkedMotion?.task_id ? taskMap.get(linkedMotion.task_id) : undefined);
           const authorName =
             unpacked.user_name ||
             c.user_name ||
@@ -1119,7 +1199,7 @@ export async function executeAiTool(
           const cleanAttachment = unpacked.attachment_name || c.file_name || null;
           return {
             id: c.id,
-            task_code: parentTask?.task_code || c.task_id,
+            task_code: parentTask?.task_code || (linkedMotion ? `MOT-${linkedMotion.id.slice(0, 8).toUpperCase()}` : c.task_id),
             author: authorName,
             role: unpacked.user_role || c.user_role || '-',
             content: String(unpacked.content || c.content || c.message || '').slice(0, 600),
@@ -1317,6 +1397,68 @@ export async function executeAiTool(
           label: 'Notifikasi, Roles & Outbox Sync',
           params: args,
           rowCount: filteredNotifs.length + outboxRows.length,
+          durationMs: Date.now() - startedAt,
+        },
+      };
+    }
+
+    if (toolName === 'analyze_operational_kpis') {
+      const result = await analyzeOperationalKpis({
+        year: args.year ? Number(args.year) : undefined,
+        month: args.month ? Number(args.month) : undefined,
+        pipeline_type: typeof args.pipeline_type === 'string' ? args.pipeline_type : 'ALL',
+        group_by: typeof args.group_by === 'string' ? args.group_by : 'pipeline',
+        include_archived: args.include_archived !== false,
+        compare_previous_month: Boolean(args.compare_previous_month),
+      });
+
+      return {
+        result,
+        trace: {
+          tool: toolName,
+          label: `Analisis KPI, Bottleneck & Breakdown (${result.scope.group_by})`,
+          params: args,
+          rowCount: result.dimensional_breakdown.length,
+          durationMs: Date.now() - startedAt,
+        },
+      };
+    }
+
+    if (toolName === 'analyze_team_productivity_metrics') {
+      const result = await analyzeTeamProductivityMetrics({
+        year: args.year ? Number(args.year) : undefined,
+        month: args.month ? Number(args.month) : undefined,
+        week: typeof args.week === 'string' ? args.week : 'all',
+        team_type: typeof args.team_type === 'string' ? args.team_type : 'ALL',
+        member_name: typeof args.member_name === 'string' ? args.member_name : undefined,
+      });
+
+      return {
+        result,
+        trace: {
+          tool: toolName,
+          label: 'Analisis Produktivitas & Efisiensi Tim Resmi CMOS',
+          params: args,
+          rowCount: result.members_count,
+          durationMs: Date.now() - startedAt,
+        },
+      };
+    }
+
+    if (toolName === 'analyze_operator_and_campaign_usage') {
+      const result = await analyzeOperatorAndCampaignUsage({
+        source_type: typeof args.source_type === 'string' ? args.source_type : 'ALL',
+        operator_status: typeof args.operator_status === 'string' ? args.operator_status : 'ALL',
+        include_sheets_summary: args.include_sheets_summary !== false,
+      });
+
+      return {
+        result,
+        trace: {
+          tool: toolName,
+          label: 'Analisis Adopsi Aset Operator & Campaign Usage',
+          params: args,
+          rowCount: result.scope.total_deliverables,
           durationMs: Date.now() - startedAt,
         },
       };
