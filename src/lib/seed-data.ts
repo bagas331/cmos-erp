@@ -41,34 +41,38 @@ const USER_IDS = {
   // REQUESTER & OPERATOR
   sarah: '00000000-0000-0000-0000-000000000010',
   reza: '00000000-0000-0000-0000-000000000011',
+  fachri: '00000000-0000-0000-0000-000000000022',
+  valdio: '00000000-0000-0000-0000-000000000023',
   sam: '00000000-0000-0000-0000-000000000012',
 };
 
 export const SEED_USERS: User[] = [
-  { id: USER_IDS.admin, email: 'admin@orbiz.id', password_hash: 'admin123', full_name: 'System Admin', avatar_initials: 'SA', role_id: 1, role_name: 'ADMIN', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.admin, email: 'admin@orbiz.id', password_hash: '', full_name: 'System Admin', avatar_initials: 'SA', role_id: 1, role_name: 'ADMIN', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
   // STRATEGIC_PIC (7)
-  { id: USER_IDS.rama, email: 'rama@orbiz.id', password_hash: 'rama123', full_name: 'Rama', avatar_initials: 'RA', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.jaksa, email: 'jaksa@orbiz.id', password_hash: 'jaksa123', full_name: 'Jaksa', avatar_initials: 'JA', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.mahesa, email: 'mahesa@orbiz.id', password_hash: 'mahesa123', full_name: 'Mahesa', avatar_initials: 'MA', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.kanza, email: 'kanza@orbiz.id', password_hash: 'kanza123', full_name: 'Kanza', avatar_initials: 'KA', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.tsaqif, email: 'tsaqif@orbiz.id', password_hash: 'tsaqif123', full_name: 'Tsaqif', avatar_initials: 'TS', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.syifa, email: 'syifa@orbiz.id', password_hash: 'syifa123', full_name: 'Syifa', avatar_initials: 'SY', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.riko, email: 'riko@orbiz.id', password_hash: 'riko123', full_name: 'Riko', avatar_initials: 'RI', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.rama, email: 'rama@orbiz.id', password_hash: '', full_name: 'Rama', avatar_initials: 'RA', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.jaksa, email: 'jaksa@orbiz.id', password_hash: '', full_name: 'Jaksa', avatar_initials: 'JA', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.mahesa, email: 'mahesa@orbiz.id', password_hash: '', full_name: 'Mahesa', avatar_initials: 'MA', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.kanza, email: 'kanza@orbiz.id', password_hash: '', full_name: 'Kanza', avatar_initials: 'KA', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.tsaqif, email: 'tsaqif@orbiz.id', password_hash: '', full_name: 'Tsaqif', avatar_initials: 'TS', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.syifa, email: 'syifa@orbiz.id', password_hash: '', full_name: 'Syifa', avatar_initials: 'SY', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.riko, email: 'riko@orbiz.id', password_hash: '', full_name: 'Riko', avatar_initials: 'RI', role_id: 3, role_name: 'STRATEGIC_PIC', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
   // DESIGNER / GD (6)
-  { id: USER_IDS.alfie, email: 'alfie@orbiz.id', password_hash: 'alfie123', full_name: 'Alfie', avatar_initials: 'AL', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.yusuf, email: 'yusuf@orbiz.id', password_hash: 'yusuf123', full_name: 'Yusuf', avatar_initials: 'YU', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.mahes, email: 'mahes@orbiz.id', password_hash: 'mahes123', full_name: 'Mahes', avatar_initials: 'MA', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.ira, email: 'ira@orbiz.id', password_hash: 'ira123', full_name: 'Ira', avatar_initials: 'IR', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.nadyaA, email: 'nadyaa@orbiz.id', password_hash: 'nadyaa123', full_name: 'Nadya A', avatar_initials: 'NA', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.nadyaS, email: 'nadyas@orbiz.id', password_hash: 'nadyas123', full_name: 'Nadya S', avatar_initials: 'NS', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.alfie, email: 'alfie@orbiz.id', password_hash: '', full_name: 'Alfie', avatar_initials: 'AL', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.yusuf, email: 'yusuf@orbiz.id', password_hash: '', full_name: 'Yusuf', avatar_initials: 'YU', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.mahes, email: 'mahes@orbiz.id', password_hash: '', full_name: 'Mahes', avatar_initials: 'MA', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.ira, email: 'ira@orbiz.id', password_hash: '', full_name: 'Ira', avatar_initials: 'IR', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.nadyaA, email: 'nadyaa@orbiz.id', password_hash: '', full_name: 'Nadya A', avatar_initials: 'NA', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.nadyaS, email: 'nadyas@orbiz.id', password_hash: '', full_name: 'Nadya S', avatar_initials: 'NS', role_id: 4, role_name: 'DESIGNER', daily_capacity_points: 5.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
   // MOTION_PIC (3)
-  { id: USER_IDS.jova, email: 'jova@orbiz.id', password_hash: 'jova123', full_name: 'Jova', avatar_initials: 'JO', role_id: 5, role_name: 'MOTION_PIC', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.bima, email: 'bima@orbiz.id', password_hash: 'bima123', full_name: 'Bima', avatar_initials: 'BI', role_id: 5, role_name: 'MOTION_PIC', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.alif, email: 'alif@orbiz.id', password_hash: 'alif123', full_name: 'Alif', avatar_initials: 'AL', role_id: 5, role_name: 'MOTION_PIC', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  // REQUESTER & OPERATOR
-  { id: USER_IDS.sarah, email: 'sarah@orbiz.id', password_hash: 'sarah123', full_name: 'Sarah Amelia', avatar_initials: 'SA', role_id: 6, role_name: 'REQUESTER', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.reza, email: 'reza@orbiz.id', password_hash: 'reza123', full_name: 'Reza Firmansyah', avatar_initials: 'RF', role_id: 6, role_name: 'REQUESTER', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
-  { id: USER_IDS.sam, email: 'sam@orbiz.id', password_hash: 'sam123', full_name: 'Sam Operator', avatar_initials: 'SO', role_id: 7, role_name: 'OPERATOR', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.jova, email: 'jova@orbiz.id', password_hash: '', full_name: 'Jova', avatar_initials: 'JO', role_id: 5, role_name: 'MOTION_PIC', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.bima, email: 'bima@orbiz.id', password_hash: '', full_name: 'Bima', avatar_initials: 'BI', role_id: 5, role_name: 'MOTION_PIC', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.alif, email: 'alif@orbiz.id', password_hash: '', full_name: 'Alif', avatar_initials: 'AL', role_id: 5, role_name: 'MOTION_PIC', daily_capacity_points: 7.0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  // REQUESTER (AE) & OPERATOR
+  { id: USER_IDS.sarah, email: 'sarah@orbiz.id', password_hash: '', full_name: 'Sarah Amelia', avatar_initials: 'SA', role_id: 6, role_name: 'REQUESTER', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.reza, email: 'reza@orbiz.id', password_hash: '', full_name: 'Reza Firmansyah', avatar_initials: 'RF', role_id: 6, role_name: 'REQUESTER', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.fachri, email: 'fachri@orbiz.id', password_hash: '', full_name: 'Fachri', avatar_initials: 'FA', role_id: 6, role_name: 'REQUESTER', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.valdio, email: 'valdio@orbiz.id', password_hash: '', full_name: 'Valdio', avatar_initials: 'VA', role_id: 6, role_name: 'REQUESTER', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+  { id: USER_IDS.sam, email: 'sam@orbiz.id', password_hash: '', full_name: 'Sam Operator', avatar_initials: 'SO', role_id: 7, role_name: 'OPERATOR', daily_capacity_points: 0, is_active: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
 ];
 
 // --- CLIENTS / BRANDS ---
