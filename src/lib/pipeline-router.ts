@@ -9,13 +9,18 @@
 
 import {
   CreativeTask,
+  MotionTask,
   PipelineType,
   RoleName,
   StratStatus,
   DesignStatus,
   MotionReadiness,
-  TaskWithRelations
+  OperatorTaskStatus,
+  TaskWithRelations,
+  User
 } from './types';
+import { isAssetMarkedUsed } from './archive-engine';
+import { isSameUserId } from './constants';
 
 /**
  * Checks whether a task is classified as a Mockup task.
@@ -85,9 +90,12 @@ export function determineTaskPipeline(task: {
 /**
  * Checks whether an approved design-pipeline task may be forwarded to Motion.
  * Only GD Mockup tasks are eligible for motion animation. GD E-Commerce tasks finish at Approve.
+ * Marking a GD Mockup task as USED by an Operator/Admin does NOT block forwarding to Motion.
  */
 export function canForwardToMotion(task: {
   status_design?: DesignStatus;
+  operator_status?: OperatorTaskStatus | string | null;
+  used_at?: string | null;
   pipeline_type?: PipelineType;
   requires_strategic_concept?: boolean;
   is_mockup?: boolean;
@@ -96,7 +104,10 @@ export function canForwardToMotion(task: {
   campaign_name?: string;
   task_source?: string;
 }): boolean {
-  if (task.status_design !== 'DESIGN_APPROVED') return false;
+  const isApprovedOrUsed =
+    task.status_design === 'DESIGN_APPROVED' ||
+    (task.status_design === 'TASK_CLOSED' && isAssetMarkedUsed(task));
+  if (!isApprovedOrUsed) return false;
   if (task.task_source === 'ECOMMERCE' || task.pipeline_type === 'GD_NON_MOCKUP') return false;
   const pipeline = determineTaskPipeline(task);
   return pipeline === 'GD_MOCKUP';
@@ -107,6 +118,8 @@ export function canForwardToMotion(task: {
  */
 export function canTransitionToMotion(task: {
   status_design?: DesignStatus;
+  operator_status?: OperatorTaskStatus | string | null;
+  used_at?: string | null;
   motion_readiness?: MotionReadiness;
   pipeline_type?: PipelineType;
   requires_strategic_concept?: boolean;
@@ -220,6 +233,37 @@ export function isUserReadOnlyForPipeline(pipeline: PipelineType, userRole?: Rol
 }
 
 /**
+ * Checks whether a user is authorized to undo/return a forwarded Motion card
+ * back to the GD Mockup Pipeline.
+ * Rules:
+ * - Standalone Motion tasks (no linked `task_id`) cannot be returned to GD Mockup.
+ * - Archived Motion tasks cannot be returned directly (must be restored first).
+ * - Linked parent task (when present) must belong to GD_MOCKUP.
+ * - Allowed roles: ADMIN, TEAM_LEAD, REQUESTER, STRATEGIC_PIC, OPERATOR,
+ *   or MOTION_PIC when the card is unassigned or assigned to themselves.
+ */
+export function canUserUndoMotionToMockup(
+  user?: Pick<User, 'id' | 'role_name'> | null,
+  mt?: (Pick<MotionTask, 'task_id' | 'motion_pic_id' | 'is_archived'> & {
+    parentTask?: Pick<CreativeTask, 'pipeline_type' | 'requires_strategic_concept' | 'is_mockup' | 'content_type_id' | 'task_source'>;
+  }) | null
+): boolean {
+  if (!user || !mt) return false;
+  if (mt.is_archived) return false;
+  if (!mt.task_id) return false;
+  if (mt.parentTask && determineTaskPipeline(mt.parentTask) !== 'GD_MOCKUP') {
+    return false;
+  }
+  if (['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
+    return true;
+  }
+  if (user.role_name === 'MOTION_PIC') {
+    return !mt.motion_pic_id || isSameUserId(mt.motion_pic_id, user.id);
+  }
+  return false;
+}
+
+/**
  * Checks whether a user role can view a specific pipeline.
  * All authenticated team members have cross-pipeline visibility for coordination.
  */
@@ -267,11 +311,9 @@ export function filterTasksByPipeline(
         if (!isMockupTask(t)) return false;
         // Mockup pipeline ONLY allows Orca task source
         if (t.task_source && t.task_source !== 'ORCA') return false;
-        // Approved tasks stay visible in the Approved column for manual forward to Motion.
-        // Once forwarded to Motion (has motion_task or marked ready) AND design is approved, hide from active board.
-        if (!options?.includeArchived && t.status_design === 'DESIGN_APPROVED' && (Boolean(t.motion_task) || t.motion_readiness === 'READY_TO_ANIMATE')) {
-          return false;
-        }
+        // Approved GD Mockup tasks stay visible in Approve (if not yet USED) even after being
+        // forwarded to Motion Pipeline, so Operator can still click USE on the mockup card.
+        // Once marked USED, the card moves to W1-W4 in GD Mockup while Motion runs independently.
         return true;
 
       case 'GD_NON_MOCKUP':
@@ -467,6 +509,15 @@ export function validateStageTransition(
         return { allowed: true };
 
       case 'DESIGN_APPROVED':
+        if (currentStatus === 'TASK_CLOSED') {
+          if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
+            return {
+              allowed: false,
+              reason: 'Hanya Admin, Team Lead, AE, Strategic, atau Operator yang dapat mengembalikan status dari Weekly/Closed ke Approve.'
+            };
+          }
+          return { allowed: true };
+        }
         if (currentStatus === 'DESIGN_REVISION') {
           return {
             allowed: false,
@@ -551,6 +602,15 @@ export function validateStageTransition(
         return { allowed: true };
 
       case 'APPROVED':
+        if (currentStatus === 'COMPLETED') {
+          if (context?.userRole && !['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(context.userRole)) {
+            return {
+              allowed: false,
+              reason: 'Hanya Admin, Team Lead, AE, Strategic, atau Operator yang dapat mengembalikan status dari Weekly/Completed ke Approved.'
+            };
+          }
+          return { allowed: true };
+        }
         if (currentStatus === 'REVISION') {
           return {
             allowed: false,

@@ -214,12 +214,12 @@ if (gdMockup) {
     '2e. Manual forward creates a Motion subtask with status QUEUED'
   );
 
-  // Check board filtering: task should NOT appear active in GD Mockup, but in Motion
+  // Check board filtering: un-used forwarded mockup task stays visible in GD Mockup Approve AND appears in Motion
   const enrichedAfterMotion = buildEnrichedTasks();
   const gdActiveBoard = filterTasksByPipeline(enrichedAfterMotion, 'GD_MOCKUP');
   assert(
-    !gdActiveBoard.some(t => t.id === mId),
-    '2f. Handed over mockup task no longer appears as active in GD Mockup'
+    gdActiveBoard.some(t => t.id === mId),
+    '2f. Forwarded un-used mockup task remains visible in GD Mockup Approve column'
   );
 
   const motionBoard = filterTasksByPipeline(enrichedAfterMotion, 'MOTION');

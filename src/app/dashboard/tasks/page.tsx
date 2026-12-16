@@ -15,7 +15,7 @@ import {
   createTask, editTask, assignTask, updateTaskStatus, submitTask, requestRevision, forwardTaskToMotion,
   deleteTask, updateStratStatus, submitStrategicConcept, handoverStrategicTaskToGD,
   getComments, addComment, deleteComment, getInvolvedUserIds,
-  restoreTask, archiveTask, assignOperatorToTask, updateTaskDueDate, autoArchiveCompletedTasks
+  restoreTask, archiveTask, assignOperatorToTask, updateOperatorTaskStatus, updateTaskDueDate, autoArchiveCompletedTasks
 } from '@/lib/supabase-store';
 import {
   DESIGN_STATUS_COLORS, DESIGN_STATUS_LABELS, DESIGN_KANBAN_COLUMNS,
@@ -32,7 +32,18 @@ import { getDesignProductionTracking, formatFriendlyMinutes } from '@/lib/produc
 import { formatDisplayDate, formatDisplayDateTime, cn, sanitizeUrl, getWeekOfMonth, getISOWeekNumber, getWeekRangeLabel, extractErrorMessage, canUserDeleteTask } from '@/lib/utils';
 import { TaskWithRelations, CreateTaskInput, AssignTaskInput, DesignStatus, TaskSource, ReasonCategory, Client, ContentType, User as UserType, StratStatus, TaskComment, PipelineType, WeekPartitionKey, WeekPartitionInfo, TaskAttachment, AttachmentSection } from '@/lib/types';
 import { filterTasksByPipeline, isMockupTask, canForwardToMotion, canUserManagePipeline, validateStageTransition, determineTaskPipeline } from '@/lib/pipeline-router';
-import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask, hasApprovedTaskRolledOverToWeekly, qualifiesForAutoArchive } from '@/lib/archive-engine';
+import {
+  getDueWeekPartition,
+  getWeeklyPartitionsForMonth,
+  isTaskOverdue,
+  canUserRestoreTask,
+  qualifiesForAutoArchive,
+  canUserMarkAssetUsed,
+  isAssetMarkedUsed,
+  getApprovedCardKanbanBucket,
+  getCalendarWeekKey,
+  getCreativeTaskAeDate
+} from '@/lib/archive-engine';
 import {
   Plus, Search, Filter, LayoutGrid, List, X, ChevronRight, ChevronDown, Trash2,
   User, Clock, Tag, Send, RotateCcw, CheckCircle2, Undo2, Play, Edit3,
@@ -206,6 +217,73 @@ function TasksPageContent() {
     }
   }, []);
 
+  const [operatorNotice, setOperatorNotice] = useState<string | null>(null);
+  const showOperatorNotice = useCallback((message: string) => {
+    setOperatorNotice(message);
+  }, []);
+
+  useEffect(() => {
+    if (!operatorNotice) return;
+    const timer = window.setTimeout(() => setOperatorNotice(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [operatorNotice]);
+
+  const userNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    allUsers.forEach(u => map.set(u.id, u.full_name));
+    return map;
+  }, [allUsers]);
+
+  const handleMarkTaskUsed = useCallback(async (taskId: string) => {
+    if (!user || !canUserMarkAssetUsed(user.role_name)) {
+      window.alert('Hanya Operator atau Admin yang dapat menggunakan tombol USE.');
+      return;
+    }
+    const targetTask = tasks.find(t => t.id === taskId);
+    await updateOperatorTaskStatus(taskId, 'GRAPHIC_DESIGN', 'USED', user.id, undefined, undefined, user.id);
+    await refreshTasks();
+    if (targetTask) {
+      const aeDate = getCreativeTaskAeDate(targetTask);
+      const targetWeek = getCalendarWeekKey(aeDate);
+      const weekLabel = targetWeek.replace('W', 'Week ');
+      showOperatorNotice(
+        `${targetTask.task_code} ditandai USED dan dipindahkan ke ${weekLabel}${aeDate ? ` (Tgl AE: ${formatDisplayDate(aeDate)})` : ''}.`
+      );
+    }
+  }, [user, tasks, refreshTasks, showOperatorNotice]);
+
+  const handleRollbackTaskUsed = useCallback(async (taskId: string) => {
+    if (!user || !canUserMarkAssetUsed(user.role_name)) {
+      window.alert('Hanya Operator atau Admin yang dapat membatalkan status USED.');
+      return;
+    }
+    const targetTask = tasks.find(t => t.id === taskId);
+    await updateOperatorTaskStatus(taskId, 'GRAPHIC_DESIGN', 'READY', undefined, undefined, undefined, user.id);
+    await refreshTasks();
+    if (targetTask) {
+      showOperatorNotice(`Status USED pada ${targetTask.task_code} dibatalkan dan dikembalikan ke Approve.`);
+    }
+  }, [user, tasks, refreshTasks, showOperatorNotice]);
+
+  const handleUndoTaskFromWeekly = useCallback(async (taskId: string) => {
+    if (!user) return;
+    if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
+      window.alert('Anda tidak memiliki izin untuk melakukan undo status tiket ini.');
+      return;
+    }
+    const targetTask = tasks.find(t => t.id === taskId);
+    const wasUsed = targetTask ? isAssetMarkedUsed(targetTask) : false;
+    await updateTaskStatus(taskId, 'DESIGN_APPROVED', user.id);
+    await refreshTasks();
+    if (targetTask) {
+      showOperatorNotice(
+        wasUsed
+          ? `${targetTask.task_code} di-undo ke Approve dan status USED otomatis direset.`
+          : `${targetTask.task_code} dikembalikan ke kolom Approve.`
+      );
+    }
+  }, [user, tasks, refreshTasks, showOperatorNotice]);
+
   const handleForwardTaskToMotion = useCallback(async (
     taskId: string,
     requireConfirmation = true
@@ -219,13 +297,18 @@ function TasksPageContent() {
     setForwardingMotionTaskId(taskId);
     try {
       await forwardTaskToMotion(taskId, user.id);
-      window.alert(`Request ${taskCode} berhasil diteruskan ke Motion Pipeline.`);
+      const isAlreadyUsed = targetTask ? isAssetMarkedUsed(targetTask) : false;
+      showOperatorNotice(
+        isAlreadyUsed
+          ? `${taskCode} diteruskan ke Motion Pipeline (card tetap tersimpan dengan status USED di GD Mockup).`
+          : `${taskCode} diteruskan ke Motion Pipeline dan tetap tersedia di kolom Approve sampai ditandai USE oleh Operator.`
+      );
       await refreshTasks();
       return true;
     } finally {
       setForwardingMotionTaskId(null);
     }
-  }, [user, tasks, forwardingMotionTaskId, refreshTasks]);
+  }, [user, tasks, forwardingMotionTaskId, refreshTasks, showOperatorNotice]);
 
   // ===================== UNIFIED MODAL LIFECYCLE MANAGER =====================
   type TaskModalType = 'CREATE' | 'EDIT' | 'DETAIL' | 'ASSIGN' | 'REVISION' | 'SUBMIT' | 'STRAT_SUBMIT';
@@ -496,10 +579,18 @@ function TasksPageContent() {
         return;
       }
 
-      // Weekly Column Drop (GD E-Commerce W1-W4): Reschedule due date to target week
+      // Weekly Column Drop (W1-W4): Reschedule due date to target week (non-USED approved cards only)
       if (['W1', 'W2', 'W3', 'W4'].includes(targetStatus)) {
         if (!['ADMIN', 'TEAM_LEAD', 'DESIGNER', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Admin, Team Lead, Requester, Strategic PIC, atau Designer yang dapat mengubah jadwal mingguan.');
+          return;
+        }
+        if (isAssetMarkedUsed(task)) {
+          alert('Card berstatus USED otomatis mengikuti kolom Week sesuai tanggal request AE.');
+          return;
+        }
+        if (activePipeline === 'GD_MOCKUP') {
+          alert('Klik tombol "USE" (khusus Operator/Admin) pada card Approved untuk menandai USED dan memindahkannya ke kolom Week sesuai tanggal AE.');
           return;
         }
         if (task.status_design !== 'DESIGN_APPROVED' && task.status_design !== 'TASK_CLOSED') {
@@ -526,7 +617,8 @@ function TasksPageContent() {
 
       // GD_MOCKUP and GD_NON_MOCKUP
       const targetDesignStatus = targetStatus as DesignStatus;
-      if (task.status_design === targetDesignStatus) return;
+      const wasUsedBeforeDrop = isAssetMarkedUsed(task);
+      if (task.status_design === targetDesignStatus && !wasUsedBeforeDrop) return;
 
       const stageCheck = validateStageTransition(activePipeline, task.status_design, targetDesignStatus, {
         hasPic: Boolean(task.design_pic_id),
@@ -568,6 +660,14 @@ function TasksPageContent() {
           alert('Hanya desainer yang ditugaskan, Requester, Strategic PIC, atau Lead yang dapat men-submit hasil desain.');
           return;
         }
+        if (task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED') {
+          await updateTaskStatus(task.id, 'DESIGN_SUBMITTED', user.id);
+          await refreshTasks();
+          if (wasUsedBeforeDrop) {
+            showOperatorNotice(`${task.task_code} di-undo ke Submitted dan status USED otomatis direset.`);
+          }
+          return;
+        }
         setShowSubmitModal({ taskId: task.id, targetAfterSubmit: null });
       } else if (targetDesignStatus === 'DESIGN_REVISION') {
         const isLeadOrAdmin = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name);
@@ -583,7 +683,10 @@ function TasksPageContent() {
           return;
         }
         await updateTaskStatus(task.id, 'DESIGN_APPROVED', user.id);
-        refreshTasks();
+        await refreshTasks();
+        if (wasUsedBeforeDrop) {
+          showOperatorNotice(`${task.task_code} di-undo ke Approve dan status USED otomatis direset.`);
+        }
       } else if (targetDesignStatus === 'STRAT_PENDING') {
         if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
           alert('Hanya Admin, Team Lead, Requester, atau Strategic PIC yang dapat memindahkan ke Strategic Pending.');
@@ -784,9 +887,16 @@ function TasksPageContent() {
         if (t.status_design === 'TASK_CLOSED' && !t.restored_at) return false;
         if ((Boolean(t.spawned_design_task_id) || tasks.some(st => st.source_strategic_task_id === t.id)) && !t.restored_at) return false;
       } else if (activePipeline === 'GD_NON_MOCKUP') {
-        // In GD E-Commerce, approved & handed-over tasks remain on active board in Weekly (W1-W4) until archived
+        // In GD E-Commerce, approved, USED, & handed-over tasks remain on active board in Approve / Weekly (W1-W4) until archived
       } else {
-        if ((t.status_design === 'TASK_CLOSED' || t.motion_readiness === 'READY_TO_ANIMATE' || Boolean(t.motion_task)) && !t.restored_at) return false;
+        // In GD Mockup:
+        // - Approved cards that are NOT yet USED stay visible in Approve even after forwarding to Motion
+        //   so Operator can still click USE on the mockup card.
+        // - Cards marked USED stay visible in Weekly (W1-W4).
+        // - Only non-USED TASK_CLOSED cards (without restored_at) are hidden from the active board.
+        if (!isAssetMarkedUsed(t) && t.status_design === 'TASK_CLOSED' && !t.restored_at) {
+          return false;
+        }
       }
       const matchesBrand = selectedBrand === 'all' || t.client_name === selectedBrand;
       return matchSearch(t) && matchesBrand;
@@ -838,35 +948,15 @@ function TasksPageContent() {
           return false;
         }
         if (isWeekly) {
-          if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
-            return false;
-          }
-          const approvalDateStr = t.restored_at || t.approved_at || t.submission_date || t.updated_at || t.created_at;
-          if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
-            return false;
-          }
-          const dateStr = t.due_date || t.approved_at || t.updated_at || t.created_at;
-          if (!dateStr) return col.status === 'W1';
-          const d = new Date(dateStr);
-          if (isNaN(d.getTime())) return col.status === 'W1';
-          const day = d.getDate();
-          if (col.status === 'W1') return day >= 1 && day <= 7;
-          if (col.status === 'W2') return day >= 8 && day <= 14;
-          if (col.status === 'W3') return day >= 15 && day <= 21;
-          if (col.status === 'W4') return day >= 22;
-          return false;
+          if (activePipeline !== 'GD_MOCKUP' && activePipeline !== 'GD_NON_MOCKUP') return false;
+          const bucket = getApprovedCardKanbanBucket(activePipeline, t);
+          return bucket === col.status;
         }
         if (col.status === 'DESIGN_APPROVED') {
           if (activePipeline === 'GD_NON_MOCKUP') {
-            // Stay in Approve column during the week of approval; move to W1-W4 once the week changes
-            if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
-              return false;
-            }
-            const approvalDateStr = t.restored_at || t.approved_at || t.submission_date || t.updated_at || t.created_at;
-            return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
+            return getApprovedCardKanbanBucket('GD_NON_MOCKUP', t) === 'APPROVED';
           }
-          return (t.status_design === 'DESIGN_APPROVED' || (t.status_design === 'TASK_CLOSED' && Boolean(t.restored_at)))
-            && !t.motion_task && t.motion_readiness !== 'READY_TO_ANIMATE';
+          return getApprovedCardKanbanBucket('GD_MOCKUP', t) === 'APPROVED';
         }
         return t.status_design === (col.status as DesignStatus);
       });
@@ -1553,6 +1643,22 @@ function TasksPageContent() {
       {/* KANBAN VIEW */}
       {viewMode === 'kanban' && (
         <div className="space-y-2">
+          {operatorNotice && (
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500/12 border border-emerald-500/35 text-emerald-300 text-xs font-medium shadow-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="truncate">{operatorNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOperatorNotice(null)}
+                className="p-0.5 rounded hover:bg-emerald-500/20 text-emerald-300 cursor-pointer shrink-0"
+                title="Tutup notifikasi"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           <KanbanScrollToolbar
             columns={kanbanColumnInfos}
             canScrollLeft={kanbanScroll.canScrollLeft}
@@ -1597,35 +1703,14 @@ function TasksPageContent() {
                     return false;
                   }
                   if (isWeekly) {
-                    if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
-                      return false;
-                    }
-                    const approvalDateStr = t.restored_at || t.approved_at || t.submission_date || t.updated_at || t.created_at;
-                    if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
-                      return false;
-                    }
-                    const dateStr = t.due_date || t.approved_at || t.updated_at || t.created_at;
-                    if (!dateStr) return col.status === 'W1';
-                    const d = new Date(dateStr);
-                    if (isNaN(d.getTime())) return col.status === 'W1';
-                    const day = d.getDate();
-                    if (col.status === 'W1') return day >= 1 && day <= 7;
-                    if (col.status === 'W2') return day >= 8 && day <= 14;
-                    if (col.status === 'W3') return day >= 15 && day <= 21;
-                    if (col.status === 'W4') return day >= 22;
-                    return false;
+                    if (activePipeline !== 'GD_MOCKUP' && activePipeline !== 'GD_NON_MOCKUP') return false;
+                    return getApprovedCardKanbanBucket(activePipeline, t) === col.status;
                   }
                   if (col.status === 'DESIGN_APPROVED') {
                     if (activePipeline === 'GD_NON_MOCKUP') {
-                      // Stay in Approve column during the week of approval; move to W1-W4 once the week changes
-                      if (t.status_design !== 'DESIGN_APPROVED' && t.status_design !== 'TASK_CLOSED') {
-                        return false;
-                      }
-                      const approvalDateStr = t.restored_at || t.approved_at || t.submission_date || t.updated_at || t.created_at;
-                      return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
+                      return getApprovedCardKanbanBucket('GD_NON_MOCKUP', t) === 'APPROVED';
                     }
-                    return (t.status_design === 'DESIGN_APPROVED' || (t.status_design === 'TASK_CLOSED' && Boolean(t.restored_at)))
-                      && !t.motion_task && t.motion_readiness !== 'READY_TO_ANIMATE';
+                    return getApprovedCardKanbanBucket('GD_MOCKUP', t) === 'APPROVED';
                   }
                   return t.status_design === (col.status as DesignStatus);
                 });
@@ -1726,6 +1811,9 @@ function TasksPageContent() {
                               if (!user) return;
                               await handleForwardTaskToMotion(taskId, false);
                             }}
+                            operatorUsedByName={task.used_by ? (userNameById.get(task.used_by) || task.operator_name) : task.operator_name}
+                            onOperatorMarkUsed={() => handleMarkTaskUsed(task.id)}
+                            onUndo={handleUndoTaskFromWeekly}
                             onDelete={handleDeleteTask}
                           />
                         );
@@ -1892,6 +1980,9 @@ function TasksPageContent() {
                             if (!user) return;
                             await handleForwardTaskToMotion(taskId, false);
                           }}
+                          operatorUsedByName={task.used_by ? (userNameById.get(task.used_by) || task.operator_name) : task.operator_name}
+                          onOperatorMarkUsed={() => handleMarkTaskUsed(task.id)}
+                          onUndo={handleUndoTaskFromWeekly}
                           onRestore={handleRestoreTask}
                           onDelete={handleDeleteTask}
                         />
@@ -2090,7 +2181,14 @@ function TasksPageContent() {
                       </td>
                       <td>
                         <div className="flex flex-col gap-0.5">
-                          <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>{DESIGN_STATUS_LABELS[task.status_design]}</span>
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>{DESIGN_STATUS_LABELS[task.status_design]}</span>
+                            {isAssetMarkedUsed(task) && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                                <CheckCircle2 className="w-2.5 h-2.5" /> USED
+                              </span>
+                            )}
+                          </div>
                           {(() => {
                             const trk = getDesignProductionTracking(task);
                             if (!trk.is_assigned) return null;
@@ -2105,6 +2203,16 @@ function TasksPageContent() {
                       <td className="text-sm text-[var(--text-secondary)]">{formatDisplayDate(task.due_date)}</td>
                       <td>
                         <div className="flex items-center gap-1">
+                          {canUserMarkAssetUsed(user.role_name) && (task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED') && !isAssetMarkedUsed(task) && !task.is_archived && (
+                            <button
+                              type="button"
+                              onClick={() => handleMarkTaskUsed(task.id)}
+                              className="text-xs py-1 px-2 rounded-md font-bold text-white bg-emerald-600 hover:bg-emerald-500 inline-flex items-center gap-1 cursor-pointer"
+                              title="Tandai USED dan pindahkan ke kolom Week sesuai tanggal AE"
+                            >
+                              <CheckCircle2 className="w-3 h-3" /> USE
+                            </button>
+                          )}
                           {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id) ? (
                             <button onClick={() => setShowEditModal(task.id)} className="btn-ghost text-xs py-1 px-2" title="Edit Request">
                               <Edit3 className="w-3 h-3" /> Edit
@@ -2187,7 +2295,14 @@ function TasksPageContent() {
                       </td>
                       <td>
                         <div className="flex flex-col gap-0.5">
-                          <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>{DESIGN_STATUS_LABELS[task.status_design]}</span>
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className={`badge ${DESIGN_STATUS_COLORS[task.status_design]}`}>{DESIGN_STATUS_LABELS[task.status_design]}</span>
+                            {isAssetMarkedUsed(task) && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                                <CheckCircle2 className="w-2.5 h-2.5" /> USED
+                              </span>
+                            )}
+                          </div>
                           {(() => {
                             const trk = getDesignProductionTracking(task);
                             if (!trk.is_assigned) return null;
@@ -2202,6 +2317,16 @@ function TasksPageContent() {
                       <td className="text-sm text-[var(--text-secondary)]">{formatDisplayDate(task.due_date)}</td>
                       <td>
                         <div className="flex items-center gap-1">
+                          {canUserMarkAssetUsed(user.role_name) && (task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED') && !isAssetMarkedUsed(task) && !task.is_archived && (
+                            <button
+                              type="button"
+                              onClick={() => handleMarkTaskUsed(task.id)}
+                              className="text-xs py-1 px-2 rounded-md font-bold text-white bg-emerald-600 hover:bg-emerald-500 inline-flex items-center gap-1 cursor-pointer"
+                              title="Tandai USED dan pindahkan ke kolom Week sesuai tanggal AE"
+                            >
+                              <CheckCircle2 className="w-3 h-3" /> USE
+                            </button>
+                          )}
                           {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || (user.role_name === 'REQUESTER' && task.created_by === user.id) ? (
                             <button onClick={() => setShowEditModal(task.id)} className="btn-ghost text-xs py-1 px-2" title="Edit Request">
                               <Edit3 className="w-3 h-3" /> Edit
@@ -3040,6 +3165,9 @@ function TasksPageContent() {
             onHandoverToOperator={handleOpenHandoverOperatorModal}
             onArchive={handleArchiveTask}
             onForwardToMotion={handleForwardTaskToMotion}
+            onMarkUsed={handleMarkTaskUsed}
+            onRollbackUsed={handleRollbackTaskUsed}
+            allUsers={allUsers}
             isForwardingMotion={forwardingMotionTaskId === showDetailModal}
           />
         )}
@@ -4661,19 +4789,30 @@ function RevisionModal({
 
 // ===================== TASK DETAIL MODAL (WITH CHAT & DISCUSSION) =====================
 function TaskDetailModal({ 
-  task, allTasks = [], onClose, user, onRefresh, onAssign, onSubmit, onRevise, onEdit, onSubmitStrat, onStratApprove, onHandoverToGD, onHandoverToOperator, onArchive, onForwardToMotion, isForwardingMotion = false, initialTab = 'details'
+  task, allTasks = [], allUsers = [], onClose, user, onRefresh, onAssign, onSubmit, onRevise, onEdit, onSubmitStrat, onStratApprove, onHandoverToGD, onHandoverToOperator, onArchive, onForwardToMotion, onMarkUsed, onRollbackUsed, isForwardingMotion = false, initialTab = 'details'
 }: { 
-  task?: TaskWithRelations | null; allTasks?: TaskWithRelations[]; onClose: () => void; user: UserType; onRefresh: () => void;
+  task?: TaskWithRelations | null; allTasks?: TaskWithRelations[]; allUsers?: UserType[]; onClose: () => void; user: UserType; onRefresh: () => void;
   onAssign?: () => void; onSubmit?: () => void; onRevise?: (stage?: 'STRATEGIC' | 'DESIGN') => void; onEdit?: () => void;
   onSubmitStrat?: () => void; onStratApprove?: (task: TaskWithRelations) => void; onHandoverToGD?: (taskId: string) => void;
   onHandoverToOperator?: (taskId: string) => void; onArchive?: (taskId: string) => void; initialTab?: 'details' | 'chat';
   onForwardToMotion?: (taskId: string, requireConfirmation?: boolean) => Promise<boolean>; isForwardingMotion?: boolean;
+  onMarkUsed?: (taskId: string) => Promise<void>; onRollbackUsed?: (taskId: string) => Promise<void>;
 }) {
   const [commentCount, setCommentCount] = useState<number>(task?.comments?.length || 0);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isUpdatingUsed, setIsUpdatingUsed] = useState(false);
 
   if (!task) return null;
+
+  const isUsedByOperator = isAssetMarkedUsed(task);
+  const canMarkUsed = canUserMarkAssetUsed(user.role_name);
+  const isEligibleUseTask = task.pipeline_type !== 'STRATEGIC' && !task.requires_strategic_concept;
+  const usedByUserName = task.used_by
+    ? (allUsers.find(u => u.id === task.used_by)?.full_name || task.operator_name || 'Operator')
+    : (task.operator_name || null);
+  const aeDateForWeek = getCreativeTaskAeDate(task);
+  const aeWeekLabel = getCalendarWeekKey(aeDateForWeek).replace('W', 'Week ');
 
   const sourceStratTask = task.source_strategic_task_id ? (allTasks || []).find(t => t.id === task.source_strategic_task_id) : null;
   const spawnedDesignTask = task.spawned_design_task_id ? (allTasks || []).find(t => t.id === task.spawned_design_task_id) : null;
@@ -4734,6 +4873,11 @@ function TaskDetailModal({
             {task.motion_readiness === 'READY_TO_ANIMATE' && (
               <span className="badge" style={{ background: 'rgba(236, 72, 153, 0.1)', color: '#ec4899', borderColor: 'rgba(236, 72, 153, 0.2)', fontSize: '10px', padding: '1px 5px' }}>
                 Motion Ready
+              </span>
+            )}
+            {isEligibleUseTask && isUsedByOperator && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                <CheckCircle2 className="w-3 h-3" /> USED
               </span>
             )}
           </div>
@@ -5075,6 +5219,41 @@ function TaskDetailModal({
               </div>
             )}
 
+            {/* Operator USED Status Banner */}
+            {isEligibleUseTask && isUsedByOperator && (
+              <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/35 flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <span className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Status Operator: USED ({aeWeekLabel})
+                  </span>
+                  <p className="text-xs text-[var(--text-secondary)] m-0">
+                    Dipakai{usedByUserName ? ` oleh ${usedByUserName}` : ''}{task.used_at ? ` pada ${formatDisplayDateTime(task.used_at)}` : ''}.
+                    {aeDateForWeek ? ` Ditempatkan di ${aeWeekLabel} sesuai tanggal AE (${formatDisplayDate(aeDateForWeek)}).` : ''}
+                  </p>
+                </div>
+                {canMarkUsed && onRollbackUsed && (
+                  <button
+                    type="button"
+                    disabled={isUpdatingUsed}
+                    onClick={async () => {
+                      if (!window.confirm(`Batalkan status USED pada ${task.task_code} dan kembalikan ke Approve?`)) return;
+                      setIsUpdatingUsed(true);
+                      try {
+                        await onRollbackUsed(task.id);
+                      } catch (err) {
+                        window.alert(`Gagal membatalkan status USED: ${extractErrorMessage(err)}`);
+                      } finally {
+                        setIsUpdatingUsed(false);
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-md text-[11px] font-semibold bg-[var(--bg-tertiary)] hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-400 border border-[var(--border-primary)] hover:border-rose-500/30 inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Undo2 className="w-3 h-3" /> {isUpdatingUsed ? 'Memproses...' : 'Batalkan USED'}
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Motion Task / Handover Section (Only for GD Mockup tasks) */}
             {task.pipeline_type === 'GD_MOCKUP' && (
               task.motion_task ? (
@@ -5271,20 +5450,24 @@ function TaskDetailModal({
                   </button>
                 )
               ) : (
-                task.status_design !== 'DESIGN_UNASSIGNED' && task.status_design !== 'TASK_CLOSED' && (
+                task.status_design !== 'DESIGN_UNASSIGNED' && (
                   <button 
                     onClick={async () => { 
-                      const prevStatus = task.status_design === 'DESIGN_ASSIGNED' ? 'DESIGN_UNASSIGNED' :
-                                         task.status_design === 'DESIGN_IN_PROGRESS' ? 'DESIGN_ASSIGNED' :
-                                         task.status_design === 'DESIGN_SUBMITTED' ? 'DESIGN_IN_PROGRESS' :
-                                         task.status_design === 'DESIGN_REVISION' ? 'DESIGN_SUBMITTED' :
-                                         task.status_design === 'DESIGN_APPROVED' ? 'DESIGN_SUBMITTED' : null;
+                      const prevStatus: DesignStatus | null =
+                        (task.status_design === 'TASK_CLOSED' || (task.status_design === 'DESIGN_APPROVED' && isUsedByOperator))
+                          ? 'DESIGN_APPROVED'
+                          : task.status_design === 'DESIGN_ASSIGNED' ? 'DESIGN_UNASSIGNED' :
+                            task.status_design === 'DESIGN_IN_PROGRESS' ? 'DESIGN_ASSIGNED' :
+                            task.status_design === 'DESIGN_SUBMITTED' ? 'DESIGN_IN_PROGRESS' :
+                            task.status_design === 'DESIGN_REVISION' ? 'DESIGN_SUBMITTED' :
+                            task.status_design === 'DESIGN_APPROVED' ? 'DESIGN_SUBMITTED' : null;
                       if (prevStatus) {
                         await updateTaskStatus(task.id, prevStatus, user.id);
                         onRefresh();
                       }
                     }} 
                     className="h-8 px-2.5 rounded-lg text-xs font-semibold btn-secondary inline-flex items-center gap-1"
+                    title={isUsedByOperator ? 'Undo status ke Approve dan reset status USED' : 'Kembalikan ke status sebelumnya'}
                   >
                     <Undo2 className="w-3.5 h-3.5" /> Undo Status
                   </button>
@@ -5410,6 +5593,29 @@ function TaskDetailModal({
                       <CheckCircle2 className="w-3.5 h-3.5" /> Approve Design
                     </button>
                   </>
+                )}
+
+                {/* Operator / Admin "USE" Action in Detail Modal */}
+                {isEligibleUseTask && canMarkUsed && !task.is_archived && !isUsedByOperator && (task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED') && onMarkUsed && (
+                  <button
+                    type="button"
+                    disabled={isUpdatingUsed}
+                    onClick={async () => {
+                      setIsUpdatingUsed(true);
+                      try {
+                        await onMarkUsed(task.id);
+                        onClose();
+                      } catch (err) {
+                        window.alert(`Gagal menandai USED: ${extractErrorMessage(err)}`);
+                      } finally {
+                        setIsUpdatingUsed(false);
+                      }
+                    }}
+                    className="h-8 px-3 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 border border-emerald-500/40 inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    {isUpdatingUsed ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                    <span>{isUpdatingUsed ? 'Menyimpan...' : 'USE'}</span>
+                  </button>
                 )}
 
                 {canForwardToMotion(task) && (

@@ -21,12 +21,15 @@ import {
 import { DIFFICULTY_WEIGHTS, ROLE_LABELS, DESIGN_STATUS_LABELS, MOTION_STATUS_LABELS, CAMPAIGN_NAMES, isValidCampaignName, normalizeCampaignName, SEED_UUID_REVERSE_MAP, SEED_ID_TO_UUID_MAP, normalizeUserId, isSameUserId } from './constants';
 import { calculateBusinessDays, evaluateOperationalExcellence, formatDate } from './sla-engine';
 import { generateUUID, generateTaskCode, now, getCurrentYear, safeJsonParse, sanitizeUrl, sanitizeChatMessage, validateChatAttachment, sanitizeChatMediaUrl } from './utils';
-import { determineTaskPipeline, isMockupTask, canForwardToMotion, canTransitionToMotion } from './pipeline-router';
+import { determineTaskPipeline, isMockupTask, canForwardToMotion, canTransitionToMotion, canUserUndoMotionToMockup } from './pipeline-router';
 import {
   qualifiesForAutoArchive,
   getTaskCompletionDate,
   computeArchivePeriod,
-  canUserRestoreTask
+  canUserRestoreTask,
+  canUserMarkAssetUsed,
+  isAssetMarkedUsed,
+  hasApprovedTaskRolledOverToWeekly
 } from './archive-engine';
 import {
   enqueueGoogleSheetsSync,
@@ -2114,21 +2117,47 @@ export function updateTaskStatus(taskId: string, newStatus: DesignStatus, userId
       console.warn(`User ${userId} does not have authority to approve design.`);
       return;
     }
-    // Idempotency: already approved
-    if (task.status_design === 'DESIGN_APPROVED') return;
+    // Idempotency: already approved and not marked USED
+    if (task.status_design === 'DESIGN_APPROVED' && !isAssetMarkedUsed(task)) return;
   }
 
   const oldStatus = task.status_design;
-  const beforeState = { status_design: task.status_design, pipeline_type: task.pipeline_type, motion_readiness: task.motion_readiness };
+  const wasUsed = isAssetMarkedUsed(task);
+  const shouldClearUsed = wasUsed && newStatus !== 'TASK_CLOSED';
+  const beforeState = {
+    status_design: task.status_design,
+    pipeline_type: task.pipeline_type,
+    motion_readiness: task.motion_readiness,
+    ...(wasUsed ? { operator_status: task.operator_status } : {})
+  };
   task.status_design = newStatus;
   task.updated_at = now();
   if (newStatus === 'DESIGN_APPROVED') {
     task.approved_at = task.approved_at || now();
-    task.restored_at = null;
-    task.restored_by = null;
+    // If undone from Weekly/TASK_CLOSED back to Approve in a later calendar week,
+    // set restored_at so the card returns to the Approve column immediately.
+    if ((oldStatus === 'TASK_CLOSED' || wasUsed) && hasApprovedTaskRolledOverToWeekly(task.approved_at)) {
+      task.restored_at = now();
+      task.restored_by = userId;
+    } else {
+      task.restored_at = null;
+      task.restored_by = null;
+    }
   } else if (newStatus === 'TASK_CLOSED') {
     task.restored_at = null;
     task.restored_by = null;
+  } else if (oldStatus === 'DESIGN_APPROVED' || oldStatus === 'TASK_CLOSED') {
+    task.approved_at = undefined;
+    task.restored_at = null;
+    task.restored_by = null;
+  }
+
+  if (shouldClearUsed) {
+    task.operator_status = 'READY';
+    task.operator_id = null;
+    task.used_at = null;
+    task.used_by = null;
+    task.usage_notes = null;
   }
 
   // If submitted, calculate SLA
@@ -2410,7 +2439,10 @@ function createMotionSubtask(taskId: string, userId: string): MotionTask | null 
     ? task.attachments
     : (attachmentTag ? safeJsonParse<TaskAttachment[]>(attachmentTag[1], []) : []);
   const motionAttachments = taskAttachments.length ? JSON.parse(JSON.stringify(taskAttachments)) as TaskAttachment[] : [];
-  const cleanNotes = (task.notes || '').replace(/\[ATTACHMENTS:\[[\s\S]*?\]\]\n?/g, '').trim();
+  const cleanNotes = (task.notes || '')
+    .replace(/\[ATTACHMENTS:\[[\s\S]*?\]\]\n?/g, '')
+    .replace(/<!--CMOMS_OP_META:[\s\S]*?-->\n?/g, '')
+    .trim();
   const packedMotionNotes = motionAttachments.length > 0
     ? `[ATTACHMENTS:${JSON.stringify(motionAttachments)}]\n${cleanNotes}`.trim()
     : cleanNotes;
@@ -2424,6 +2456,11 @@ function createMotionSubtask(taskId: string, userId: string): MotionTask | null 
     status_motion: 'QUEUED',
     apply_date: null,
     link_motion: null,
+    operator_id: null,
+    operator_status: 'READY',
+    used_at: null,
+    used_by: null,
+    usage_notes: null,
     notes: packedMotionNotes,
     attachments: motionAttachments,
     created_at: now(),
@@ -2646,18 +2683,48 @@ export function updateMotionStatus(motionTaskId: string, status: MotionStatus, u
 
   const mt = motionTasks[idx];
   const oldStatus = mt.status_motion;
+  const wasUsed = isAssetMarkedUsed(mt);
+  const shouldClearUsed = wasUsed && status !== 'COMPLETED';
   mt.status_motion = status;
   mt.updated_at = now();
-  if ((status === 'APPROVED' || status === 'COMPLETED')) {
+  if (status === 'APPROVED') {
+    if (!mt.approved_at) mt.approved_at = now();
+    if ((oldStatus === 'COMPLETED' || wasUsed) && hasApprovedTaskRolledOverToWeekly(mt.approved_at)) {
+      mt.restored_at = now();
+      mt.restored_by = userId || null;
+    } else {
+      mt.restored_at = null;
+      mt.restored_by = null;
+    }
+  } else if (status === 'COMPLETED') {
     if (!mt.approved_at) mt.approved_at = now();
     mt.restored_at = null;
     mt.restored_by = null;
+  } else {
+    mt.approved_at = null;
+    mt.restored_at = null;
+    mt.restored_by = null;
+  }
+
+  if (shouldClearUsed) {
+    mt.operator_status = 'READY';
+    mt.operator_id = null;
+    mt.used_at = null;
+    mt.used_by = null;
+    mt.usage_notes = null;
   }
   motionTasks[idx] = mt;
   setStore(STORE_KEYS.motionTasks, motionTasks);
 
   if (userId) {
-    addAuditLog('motion_tasks', mt.id, 'STATUS_TRANSITION', userId, { status: oldStatus }, { status });
+    addAuditLog(
+      'motion_tasks',
+      mt.id,
+      'STATUS_TRANSITION',
+      userId,
+      { status: oldStatus, ...(wasUsed ? { operator_status: 'USED' } : {}) },
+      { status, ...(shouldClearUsed ? { operator_status: 'READY' } : {}) }
+    );
   }
 
   let taskForNotif: any = mt;
@@ -2675,6 +2742,109 @@ export function updateMotionStatus(motionTaskId: string, status: MotionStatus, u
 export function deleteMotionTask(motionTaskId: string): void {
   const motionTasks = getMotionTasks().filter(mt => mt.id !== motionTaskId);
   setStore(STORE_KEYS.motionTasks, motionTasks);
+}
+
+/**
+ * Undoes a forwarded Motion card and returns it back to the GD Mockup Pipeline.
+ * - Rejects standalone Motion tasks (no linked `task_id`) and archived Motion tasks.
+ * - Validates actor RBAC via `canUserUndoMotionToMockup`.
+ * - Resets parent GD Mockup task's `motion_readiness` back to `'WAITING_ASSET_GD'`.
+ * - Preserves parent GD Mockup's Operator `USED` status (in W1-W4) if already marked USED;
+ *   otherwise ensures parent sits cleanly in `DESIGN_APPROVED` (`Approve` column).
+ * - Removes the `motion_tasks` entry so the card disappears from Motion Pipeline
+ *   and can be re-forwarded cleanly later from GD Mockup.
+ */
+export function undoMotionToMockup(
+  motionTaskId: string,
+  performedBy: string
+): { parentTaskId: string; taskCode: string; parentPreservedUsed: boolean } {
+  const motionTasks = getMotionTasks();
+  const mt = motionTasks.find(item => item.id === motionTaskId);
+  if (!mt) {
+    throw new Error('Tiket motion tidak ditemukan.');
+  }
+  if (mt.is_archived) {
+    throw new Error('Tiket motion yang sudah diarsipkan harus di-restore terlebih dahulu sebelum di-undo ke Mockup.');
+  }
+  if (!mt.task_id) {
+    throw new Error('Tiket Motion standalone tidak berasal dari GD Mockup Pipeline sehingga tidak dapat di-undo ke Mockup.');
+  }
+
+  const tasks = getTasks();
+  const parentIdx = tasks.findIndex(t => t.id === mt.task_id);
+  if (parentIdx === -1) {
+    throw new Error('Tiket induk GD Mockup tidak ditemukan.');
+  }
+  const parentTask = tasks[parentIdx];
+  if (determineTaskPipeline(parentTask) !== 'GD_MOCKUP') {
+    throw new Error('Tiket induk bukan berasal dari pipeline GD Mockup.');
+  }
+
+  const actor = getUserById(performedBy);
+  if (!canUserUndoMotionToMockup(actor, { ...mt, parentTask })) {
+    throw new Error('Anda tidak memiliki izin untuk mengembalikan tiket motion ini ke GD Mockup Pipeline.');
+  }
+
+  const parentPreservedUsed = isAssetMarkedUsed(parentTask);
+  const previousParentState = {
+    status_design: parentTask.status_design,
+    motion_readiness: parentTask.motion_readiness,
+    is_archived: Boolean(parentTask.is_archived),
+  };
+
+  tasks[parentIdx] = {
+    ...parentTask,
+    motion_readiness: 'WAITING_ASSET_GD',
+    status_design: parentPreservedUsed ? parentTask.status_design : 'DESIGN_APPROVED',
+    is_archived: parentPreservedUsed ? parentTask.is_archived : false,
+    updated_at: now(),
+  };
+  setStore(STORE_KEYS.tasks, tasks);
+
+  const remainingMotions = motionTasks.filter(item => item.id !== motionTaskId);
+  setStore(STORE_KEYS.motionTasks, remainingMotions);
+
+  addAuditLog(
+    'motion_tasks',
+    parentTask.task_code || motionTaskId,
+    'STATUS_TRANSITION',
+    performedBy,
+    {
+      motion_task_id: mt.id,
+      status_motion: mt.status_motion,
+      parent_status_design: previousParentState.status_design,
+      parent_motion_readiness: previousParentState.motion_readiness,
+    },
+    {
+      action: 'UNDO_TO_MOCKUP',
+      task_id: parentTask.id,
+      parent_status_design: tasks[parentIdx].status_design,
+      parent_motion_readiness: 'WAITING_ASSET_GD',
+      parent_preserved_used: parentPreservedUsed,
+    }
+  );
+
+  const recipients = new Set<string>();
+  if (parentTask.design_pic_id) recipients.add(parentTask.design_pic_id);
+  if (parentTask.created_by) recipients.add(parentTask.created_by);
+  recipients.delete(performedBy);
+  recipients.forEach(uid => {
+    addNotification(
+      uid,
+      'Dikembalikan ke GD Mockup Pipeline',
+      `Request ${parentTask.task_code} (${parentTask.campaign_name}) di-undo dari Motion Pipeline kembali ke GD Mockup Pipeline.`,
+      'warning',
+      '/dashboard/tasks?pipeline=GD_MOCKUP',
+      parentTask.id,
+      performedBy
+    );
+  });
+
+  return {
+    parentTaskId: parentTask.id,
+    taskCode: parentTask.task_code,
+    parentPreservedUsed,
+  };
 }
 
 export function updateMotionDueDate(motionTaskId: string, dueDate: string, userId?: string): MotionTask | undefined {
@@ -2903,6 +3073,14 @@ export function updateOperatorTaskStatus(
   usedAt?: string,
   userId?: string
 ): void {
+  const actorId = userId || operatorId;
+  if (actorId) {
+    const actor = getUserById(actorId);
+    if (actor && !canUserMarkAssetUsed(actor.role_name)) {
+      throw new Error('Hanya Operator atau Admin yang dapat mengubah status pemakaian aset (USE / USED).');
+    }
+  }
+
   const timestamp = now();
   const validOperatorId = operatorId && operatorId.trim() !== '' ? operatorId : null;
 
@@ -2910,6 +3088,14 @@ export function updateOperatorTaskStatus(
     const tasks = getTasks();
     const idx = tasks.findIndex(t => t.id === id);
     if (idx === -1) return;
+
+    if (
+      operatorStatus === 'USED' &&
+      tasks[idx].status_design !== 'DESIGN_APPROVED' &&
+      tasks[idx].status_design !== 'TASK_CLOSED'
+    ) {
+      throw new Error('Hanya desain yang sudah berstatus Approve yang dapat ditandai USE (USED).');
+    }
 
     const oldStatus = tasks[idx].operator_status || (tasks[idx].status_design === 'TASK_CLOSED' && tasks[idx].operator_id ? 'USED' : 'READY');
     tasks[idx].operator_status = operatorStatus;
@@ -2922,11 +3108,15 @@ export function updateOperatorTaskStatus(
       tasks[idx].used_by = validOperatorId || userId || null;
       tasks[idx].usage_notes = notes || null;
       tasks[idx].status_design = 'TASK_CLOSED';
+      if (!tasks[idx].approved_at) {
+        tasks[idx].approved_at = timestamp;
+      }
     } else if (operatorStatus === 'READY') {
       if (tasks[idx].status_design === 'TASK_CLOSED') {
         tasks[idx].status_design = 'DESIGN_APPROVED';
       }
       tasks[idx].used_at = null;
+      tasks[idx].used_by = null;
       tasks[idx].usage_notes = null;
     }
 
@@ -2939,6 +3129,14 @@ export function updateOperatorTaskStatus(
     const idx = motionTasks.findIndex(mt => mt.id === id);
     if (idx === -1) return;
 
+    if (
+      operatorStatus === 'USED' &&
+      motionTasks[idx].status_motion !== 'APPROVED' &&
+      motionTasks[idx].status_motion !== 'COMPLETED'
+    ) {
+      throw new Error('Hanya motion yang sudah berstatus Approved yang dapat ditandai USE (USED).');
+    }
+
     const oldStatus = motionTasks[idx].operator_status || (motionTasks[idx].status_motion === 'COMPLETED' && motionTasks[idx].operator_id ? 'USED' : 'READY');
     motionTasks[idx].operator_status = operatorStatus;
     if (validOperatorId) {
@@ -2950,26 +3148,15 @@ export function updateOperatorTaskStatus(
       motionTasks[idx].used_by = validOperatorId || userId || null;
       motionTasks[idx].usage_notes = notes || null;
       motionTasks[idx].status_motion = 'COMPLETED';
-
-      if (motionTasks[idx].task_id) {
-        const tasks = getTasks();
-        const tIdx = tasks.findIndex(t => t.id === motionTasks[idx].task_id);
-        if (tIdx !== -1) {
-          tasks[tIdx].operator_id = validOperatorId;
-          tasks[tIdx].operator_status = 'USED';
-          tasks[tIdx].used_at = usedAt || timestamp;
-          tasks[tIdx].used_by = validOperatorId || userId || null;
-          tasks[tIdx].usage_notes = notes || null;
-          tasks[tIdx].status_design = 'TASK_CLOSED';
-          tasks[tIdx].updated_at = timestamp;
-          setStore(STORE_KEYS.tasks, tasks);
-        }
+      if (!motionTasks[idx].approved_at) {
+        motionTasks[idx].approved_at = timestamp;
       }
     } else if (operatorStatus === 'READY') {
       if (motionTasks[idx].status_motion === 'COMPLETED') {
         motionTasks[idx].status_motion = 'APPROVED';
       }
       motionTasks[idx].used_at = null;
+      motionTasks[idx].used_by = null;
       motionTasks[idx].usage_notes = null;
     }
 
@@ -2991,21 +3178,21 @@ export function getOperatorTaskItems(): OperatorTaskItem[] {
 
   const items: OperatorTaskItem[] = [];
 
-  // 1. Process Graphic Design approved tasks (including handed over / archived)
-  const approvedTasks = allTasks.filter(t => 
-    t.status_design === 'DESIGN_APPROVED' || 
-    t.status_design === 'TASK_CLOSED' || 
-    Boolean(t.operator_id) || 
-    Boolean(t.operator_status)
-  );
+  // 1. Process Graphic Design approved/closed tasks strictly from GD_MOCKUP & GD_NON_MOCKUP (exclude STRATEGIC & unapproved)
+  const approvedTasks = allTasks.filter(t => {
+    const pipeline = determineTaskPipeline(t);
+    if (pipeline !== 'GD_MOCKUP' && pipeline !== 'GD_NON_MOCKUP') return false;
+    return t.status_design === 'DESIGN_APPROVED' || t.status_design === 'TASK_CLOSED';
+  });
 
   for (const t of approvedTasks) {
+    const pipeline = determineTaskPipeline(t) as 'GD_MOCKUP' | 'GD_NON_MOCKUP';
     const rawStatus = t.operator_status;
     let operatorStatus: OperatorTaskStatus = 'READY';
-    if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
-      operatorStatus = rawStatus;
-    } else if (t.used_at || t.used_by) {
+    if (isAssetMarkedUsed(t)) {
       operatorStatus = 'USED';
+    } else if (rawStatus === 'IN_USE') {
+      operatorStatus = 'IN_USE';
     }
 
     const operatorName = t.operator_id ? (userMap.get(t.operator_id) || t.operator_name || 'Operator') : null;
@@ -3021,7 +3208,7 @@ export function getOperatorTaskItems(): OperatorTaskItem[] {
       client_id: t.client_id || null,
       client_name: t.client_name || clientMap.get(t.client_id) || 'Unknown Brand',
       platform: t.platform || 'OTHER',
-      pipeline_type: t.pipeline_type || 'GD_MOCKUP',
+      pipeline_type: pipeline,
       content_type_name: t.content_type_name || null,
       due_date: t.due_date || null,
       studio: null,
@@ -3044,23 +3231,23 @@ export function getOperatorTaskItems(): OperatorTaskItem[] {
     });
   }
 
-  // 2. Process Motion tasks (only approved, completed or handed over)
-  const approvedMotions = allMotion.filter(mt => 
-    mt.status_motion === 'APPROVED' || 
-    mt.status_motion === 'COMPLETED' || 
-    Boolean((mt as any).operator_id) || 
-    Boolean(mt.operator_status)
+  // 2. Process Motion tasks (strictly APPROVED or COMPLETED; exclude unapproved QUEUED/IN_PROGRESS/SUBMITTED/REVISION)
+  const approvedMotions = allMotion.filter(mt =>
+    mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED'
   );
 
   for (const mt of approvedMotions) {
     const parentTask = mt.task_id ? allTasks.find(t => t.id === mt.task_id) : null;
+    if (parentTask && (parentTask.pipeline_type === 'GD_NON_MOCKUP' || parentTask.task_source === 'ECOMMERCE')) {
+      continue;
+    }
 
     const rawStatus = mt.operator_status;
     let operatorStatus: OperatorTaskStatus = 'READY';
-    if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
-      operatorStatus = rawStatus;
-    } else if (mt.used_at || mt.used_by) {
+    if (isAssetMarkedUsed(mt)) {
       operatorStatus = 'USED';
+    } else if (rawStatus === 'IN_USE') {
+      operatorStatus = 'IN_USE';
     }
 
     const operatorName = mt.operator_id ? (userMap.get(mt.operator_id) || 'Operator') : null;

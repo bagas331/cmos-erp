@@ -15,7 +15,8 @@ import {
   WeekPartitionKey,
   User,
   DesignStatus,
-  MotionStatus
+  MotionStatus,
+  OperatorTaskStatus
 } from './types';
 import { MONTH_NAMES_SHORT, MONTH_NAMES_ID, isSameUserId } from './constants';
 import { now, today } from './utils';
@@ -183,6 +184,175 @@ export function hasApprovedTaskRolledOverToWeekly(
   const refWeek = getWeekBucket(ref.getDate());
 
   return appWeek !== refWeek;
+}
+
+/**
+ * Only OPERATOR and ADMIN are permitted to mark an approved asset as USED ("Pakai")
+ * or revert its operator usage state.
+ */
+export function canUserMarkAssetUsed(roleName?: RoleName | string | null): boolean {
+  if (!roleName) return false;
+  const normalized = String(roleName).toUpperCase();
+  return normalized === 'OPERATOR' || normalized === 'ADMIN';
+}
+
+/**
+ * Determines whether a creative or motion task has been marked USED by an Operator/Admin.
+ */
+export function isAssetMarkedUsed(item?: {
+  operator_status?: OperatorTaskStatus | string | null;
+  used_at?: string | null;
+} | null): boolean {
+  if (!item) return false;
+  const status = String(item.operator_status || '').toUpperCase();
+  if (status === 'USED') return true;
+  if (status === 'READY' || status === 'IN_USE') return false;
+  return Boolean(item.used_at);
+}
+
+/**
+ * Maps any date string (YYYY-MM-DD or ISO timestamp) to a weekly column key (W1-W4).
+ * Pure YYYY-MM-DD strings are parsed directly without timezone drift.
+ */
+export function getCalendarWeekKey(dateStr: string | null | undefined): 'W1' | 'W2' | 'W3' | 'W4' {
+  if (!dateStr || typeof dateStr !== 'string' || dateStr.trim() === '') {
+    return 'W1';
+  }
+  const trimmed = dateStr.trim();
+  let day: number;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    day = parseInt(trimmed.split('-')[2], 10);
+  } else {
+    const parsed = new Date(trimmed);
+    if (!isNaN(parsed.getTime())) {
+      day = parsed.getDate();
+    } else {
+      const fallback = getDueWeekPartition(trimmed);
+      return fallback === 'NO_DUE_DATE' ? 'W1' : fallback;
+    }
+  }
+  if (isNaN(day) || day < 1) return 'W1';
+  if (day <= 7) return 'W1';
+  if (day <= 14) return 'W2';
+  if (day <= 21) return 'W3';
+  return 'W4';
+}
+
+/**
+ * Resolves the AE request creation date for a Creative Task (Mockup / E-Commerce).
+ */
+export function getCreativeTaskAeDate(
+  task: Pick<CreativeTask, 'req_date' | 'created_at' | 'due_date'>
+): string | null {
+  return task.req_date || task.created_at || task.due_date || null;
+}
+
+/**
+ * Resolves the AE request creation date for a Motion Task (inherited from parent AE task when forwarded,
+ * or from the standalone motion task's production/created date).
+ */
+export function getMotionTaskAeDate(
+  mt: Pick<MotionTask, 'production_date' | 'created_at' | 'due_date' | 'apply_date'> & {
+    parentTask?: Pick<CreativeTask, 'req_date' | 'created_at' | 'due_date'>;
+  }
+): string | null {
+  return (
+    mt.parentTask?.req_date ||
+    mt.parentTask?.created_at ||
+    mt.production_date ||
+    mt.created_at ||
+    mt.due_date ||
+    mt.apply_date ||
+    null
+  );
+}
+
+/**
+ * Single source of truth for placing an approved/closed card into either the
+ * Approve/Approved column or a Weekly column (W1-W4) across GD Mockup,
+ * GD E-Commerce, and Motion pipelines.
+ *
+ * Rules:
+ * - Once marked USED by Operator/Admin, the card immediately moves to W1-W4
+ *   corresponding to the AE creation/request date.
+ * - While approved and NOT yet USED:
+ *   - GD_MOCKUP stays in Approve (so Operator can click "Pakai" and team can forward to Motion).
+ *   - GD_NON_MOCKUP and MOTION stay in Approve/Approved during the approval week and
+ *     roll over to W1-W4 once the calendar week changes.
+ */
+export function getApprovedCardKanbanBucket(
+  pipeline: 'GD_MOCKUP' | 'GD_NON_MOCKUP' | 'MOTION',
+  item: {
+    status_design?: DesignStatus;
+    status_motion?: MotionStatus;
+    operator_status?: OperatorTaskStatus | string | null;
+    used_at?: string | null;
+    req_date?: string | null;
+    due_date?: string | null;
+    production_date?: string | null;
+    period_end?: string | null;
+    apply_date?: string | null;
+    approved_at?: string | null;
+    submission_date?: string | null;
+    restored_at?: string | null;
+    updated_at?: string | null;
+    created_at?: string | null;
+    parentTask?: {
+      req_date?: string | null;
+      due_date?: string | null;
+      created_at?: string | null;
+    };
+  },
+  referenceDate?: Date
+): 'APPROVED' | 'W1' | 'W2' | 'W3' | 'W4' | null {
+  const used = isAssetMarkedUsed(item);
+
+  if (pipeline === 'MOTION') {
+    if (item.status_motion !== 'APPROVED' && item.status_motion !== 'COMPLETED') {
+      return null;
+    }
+    if (used) {
+      return getCalendarWeekKey(getMotionTaskAeDate(item as any));
+    }
+    const approvalDateStr = item.restored_at || item.approved_at || item.apply_date || item.updated_at || item.created_at;
+    if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr, referenceDate)) {
+      return 'APPROVED';
+    }
+    const rolloverDateStr =
+      item.due_date ||
+      item.parentTask?.due_date ||
+      item.production_date ||
+      item.period_end ||
+      item.apply_date ||
+      item.approved_at ||
+      item.updated_at ||
+      item.created_at;
+    return getCalendarWeekKey(rolloverDateStr);
+  }
+
+  if (pipeline === 'GD_MOCKUP') {
+    if (used && (item.status_design === 'DESIGN_APPROVED' || item.status_design === 'TASK_CLOSED')) {
+      return getCalendarWeekKey(getCreativeTaskAeDate(item as any));
+    }
+    if (item.status_design === 'DESIGN_APPROVED' || (item.status_design === 'TASK_CLOSED' && Boolean(item.restored_at))) {
+      return 'APPROVED';
+    }
+    return null;
+  }
+
+  // GD_NON_MOCKUP (E-Commerce)
+  if (item.status_design !== 'DESIGN_APPROVED' && item.status_design !== 'TASK_CLOSED') {
+    return null;
+  }
+  if (used) {
+    return getCalendarWeekKey(getCreativeTaskAeDate(item as any));
+  }
+  const approvalDateStr = item.restored_at || item.approved_at || item.submission_date || item.updated_at || item.created_at;
+  if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr, referenceDate)) {
+    return 'APPROVED';
+  }
+  const rolloverDateStr = item.due_date || item.approved_at || item.updated_at || item.created_at;
+  return getCalendarWeekKey(rolloverDateStr);
 }
 
 // ------------------------------------------------------------

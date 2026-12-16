@@ -2,6 +2,7 @@ import assert from 'assert';
 import {
   createTask,
   forwardTaskToMotion,
+  undoMotionToMockup,
   getMotionTasks,
   getTaskWithRelations,
   getTasks,
@@ -11,6 +12,7 @@ import {
 } from '../lib/store';
 import { extractAttachmentsFromNotes, packAttachmentsIntoNotes } from '../lib/supabase-store';
 import { filterTasksByPipeline } from '../lib/pipeline-router';
+import { getApprovedCardKanbanBucket } from '../lib/archive-engine';
 import { TaskAttachment } from '../lib/types';
 
 resetStore();
@@ -121,9 +123,34 @@ assert.deepStrictEqual(transferredBrief.attachments, attachments);
 
 const forwardedMockup = getTaskWithRelations(mockupTask.id);
 assert.ok(forwardedMockup);
-assert.strictEqual(filterTasksByPipeline([forwardedMockup], 'GD_MOCKUP').length, 0);
+assert.strictEqual(
+  filterTasksByPipeline([forwardedMockup], 'GD_MOCKUP').length,
+  1,
+  'Un-used GD Mockup card must stay visible in GD_MOCKUP Approve column after forwarding to Motion'
+);
+assert.strictEqual(
+  getApprovedCardKanbanBucket('GD_MOCKUP', forwardedMockup),
+  'APPROVED',
+  'Un-used forwarded GD Mockup card must remain in Approve bucket until marked USED'
+);
 assert.strictEqual(filterTasksByPipeline([forwardedMockup], 'MOTION').length, 1);
 assert.strictEqual(getTasks().find(task => task.id === mockupTask.id)?.motion_readiness, 'READY_TO_ANIMATE');
+
+// Undo from Motion Pipeline back to GD Mockup Pipeline
+const undoRes = undoMotionToMockup(motionTask.id, admin.id);
+assert.strictEqual(undoRes.parentTaskId, mockupTask.id);
+assert.strictEqual(undoRes.parentPreservedUsed, false);
+assert.strictEqual(getMotionTasks().some(motion => motion.task_id === mockupTask.id), false);
+const returnedMockup = getTaskWithRelations(mockupTask.id);
+assert.ok(returnedMockup);
+assert.strictEqual(returnedMockup.motion_readiness, 'WAITING_ASSET_GD');
+assert.strictEqual(returnedMockup.status_design, 'DESIGN_APPROVED');
+assert.strictEqual(filterTasksByPipeline([returnedMockup], 'GD_MOCKUP').length, 1);
+assert.strictEqual(filterTasksByPipeline([returnedMockup], 'MOTION').length, 0);
+
+// Re-forwarding after undo must work cleanly
+forwardTaskToMotion(mockupTask.id, designer!.id);
+assert.strictEqual(getMotionTasks().filter(motion => motion.task_id === mockupTask.id).length, 1);
 
 const ecommerceTask = createAndApprove('GD_NON_MOCKUP', 2, 'ECOMMERCE', false, false);
 const approvedEcommerce = getTaskWithRelations(ecommerceTask.id);

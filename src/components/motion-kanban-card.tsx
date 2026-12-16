@@ -14,6 +14,7 @@ import {
   Edit2,
   FileText,
   Image as ImageIcon,
+  Loader2,
   Trash2,
   Archive
 } from 'lucide-react';
@@ -28,17 +29,20 @@ import {
 } from '@/lib/types';
 import {
   formatDisplayDate,
+  formatDisplayDateTime,
   getInitials,
   getDueDateSemanticStatus,
   getPriorityDetails,
   getSLAFormatted,
   sanitizeUrl,
+  extractErrorMessage,
   canUserDeleteMotionTask
 } from '@/lib/utils';
 import {
   MOTION_DIFFICULTY_LABELS
 } from '@/lib/constants';
-import { canUserRestoreTask } from '@/lib/archive-engine';
+import { canUserRestoreTask, canUserMarkAssetUsed, isAssetMarkedUsed } from '@/lib/archive-engine';
+import { canUserUndoMotionToMockup } from '@/lib/pipeline-router';
 
 export type EnrichedMotionTask = MotionTask & { parentTask?: TaskWithRelations };
 
@@ -63,6 +67,7 @@ export interface MotionKanbanCardProps {
   onHandover?: (id: string) => void;
   onArchive?: (id: string) => void;
   onUndo?: (id: string, prevStatus: MotionStatus) => void;
+  onUndoToMockup?: (id: string) => void | Promise<void | boolean>;
   onRestore?: (id: string) => void;
   onDelete?: (motionTaskId: string, taskCode?: string, clientName?: string) => void;
   // Operator Pipeline props
@@ -75,8 +80,8 @@ export interface MotionKanbanCardProps {
   canOperatorAct?: boolean;
   canOperatorRollback?: boolean;
   onOperatorStartUse?: () => void;
-  onOperatorMarkUsed?: () => void;
-  onOperatorRollback?: () => void;
+  onOperatorMarkUsed?: () => void | Promise<void>;
+  onOperatorRollback?: () => void | Promise<void>;
 }
 
 const MOTION_DIFFICULTY_STYLES: Record<string, string> = {
@@ -106,6 +111,7 @@ export function MotionKanbanCard({
   onHandover,
   onArchive,
   onUndo,
+  onUndoToMockup,
   onRestore,
   onDelete,
   isOperatorPipeline = false,
@@ -120,8 +126,26 @@ export function MotionKanbanCard({
   onOperatorMarkUsed,
   onOperatorRollback
 }: MotionKanbanCardProps) {
+  const [isMarkingUsed, setIsMarkingUsed] = React.useState(false);
+  const [isUndoingToMockup, setIsUndoingToMockup] = React.useState(false);
   const canDelete = canUserDeleteMotionTask(user, mt);
   const isFinished = mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED';
+  const isUsedByOperator = isAssetMarkedUsed({
+    operator_status: operatorStatus ?? mt.operator_status,
+    used_at: operatorUsedAt ?? mt.used_at
+  });
+  const resolvedUsedAt = operatorUsedAt ?? mt.used_at ?? null;
+  const resolvedUsedByName = operatorUsedByName || operatorName || null;
+  const canMarkUsed = canUserMarkAssetUsed(user?.role_name);
+  const isApprovedForUse = mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED';
+  const showOperatorUseAction =
+    !isOperatorPipeline &&
+    !isArchive &&
+    !mt.is_archived &&
+    isApprovedForUse &&
+    !isUsedByOperator &&
+    canMarkUsed &&
+    Boolean(onOperatorMarkUsed);
   const targetDueDate = mt.parentTask?.due_date || mt.period_end || mt.production_date || mt.apply_date;
   const dueInfo = getDueDateSemanticStatus(targetDueDate, isFinished);
   const priorityInfo = getPriorityDetails(
@@ -150,20 +174,34 @@ export function MotionKanbanCard({
   // Determine Undo prev status
   let prevUndoStatus: MotionStatus | null = null;
   if (isLeadOrAdmin && mt.status_motion !== 'QUEUED') {
-    switch (mt.status_motion) {
-      case 'IN_PROGRESS': prevUndoStatus = 'QUEUED'; break;
-      case 'SUBMITTED': prevUndoStatus = 'IN_PROGRESS'; break;
-      case 'REVISION': prevUndoStatus = 'SUBMITTED'; break;
-      case 'APPROVED': prevUndoStatus = 'SUBMITTED'; break;
-      case 'COMPLETED': prevUndoStatus = 'APPROVED'; break;
+    if (isUsedByOperator && (mt.status_motion === 'COMPLETED' || mt.status_motion === 'APPROVED')) {
+      prevUndoStatus = 'APPROVED';
+    } else {
+      switch (mt.status_motion) {
+        case 'IN_PROGRESS': prevUndoStatus = 'QUEUED'; break;
+        case 'SUBMITTED': prevUndoStatus = 'IN_PROGRESS'; break;
+        case 'REVISION': prevUndoStatus = 'SUBMITTED'; break;
+        case 'APPROVED': prevUndoStatus = 'SUBMITTED'; break;
+        case 'COMPLETED': prevUndoStatus = 'APPROVED'; break;
+      }
     }
   }
+
+  const canUndoToMockup =
+    !isOperatorPipeline &&
+    !isReadOnly &&
+    !isArchive &&
+    canUserUndoMotionToMockup(user, mt) &&
+    Boolean(onUndoToMockup);
+  const showUndoToMockupAction = canUndoToMockup && mt.status_motion === 'QUEUED';
 
   const hasAnyActions =
     !isOperatorPipeline &&
     !isReadOnly &&
     !isArchive &&
-    ((isLeadOrAdmin && isStandalone) ||
+    (showOperatorUseAction ||
+      showUndoToMockupAction ||
+      (isLeadOrAdmin && isStandalone) ||
       (mt.status_motion === 'QUEUED' && isLeadOrAdmin) ||
       (mt.status_motion === 'QUEUED' && mt.motion_pic_id && (isUserMotionPic || isLeadOrAdmin)) ||
       ((mt.status_motion === 'IN_PROGRESS' || mt.status_motion === 'REVISION') && (isUserMotionPic || isLeadOrAdmin)) ||
@@ -177,13 +215,19 @@ export function MotionKanbanCard({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onClick={onClick}
-      className={`kanban-card group transition-all select-none relative flex flex-col justify-between p-3 bg-[var(--bg-card)] rounded-lg border border-[var(--border-card)] ${
+      className={`kanban-card group transition-all select-none relative flex flex-col justify-between p-3 bg-[var(--bg-card)] rounded-lg border ${
+        !isOperatorPipeline && isUsedByOperator && !isBeingDragged
+          ? 'border-emerald-500/45 shadow-xs'
+          : 'border-[var(--border-card)]'
+      } ${
         !isArchive && dueInfo.isOverdue ? 'is-overdue' : ''
       } ${
         isMovable ? 'cursor-grab active:cursor-grabbing hover:border-[var(--border-strong)]' : 'cursor-pointer hover:border-[var(--border-strong)]'
       } ${
         isBeingDragged
           ? 'opacity-40 scale-95 border-dashed border-2 border-[var(--accent-focus)] shadow-xl'
+          : !isOperatorPipeline && isUsedByOperator
+          ? 'hover:shadow-sm hover:border-emerald-400/70'
           : 'hover:shadow-sm hover:border-[var(--border-strong)]'
       }`}
     >
@@ -204,6 +248,16 @@ export function MotionKanbanCard({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {/* Green USED status badge when marked by Operator/Admin */}
+            {!isOperatorPipeline && isUsedByOperator && (
+              <span
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
+                title={`Status USED${resolvedUsedByName ? ` oleh ${resolvedUsedByName}` : ''}${resolvedUsedAt ? ` (${formatDisplayDateTime(resolvedUsedAt)})` : ''}`}
+              >
+                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                <span>USED</span>
+              </span>
+            )}
             {isArchive ? (
               <span className="badge status-approved">
                 <span className="badge-dot" />
@@ -442,6 +496,24 @@ export function MotionKanbanCard({
             )}
           </div>
         </div>
+        {/* ============================================================
+            OPERATOR USED STATUS STRIP (Green indicator on card)
+            ============================================================ */}
+        {!isOperatorPipeline && isUsedByOperator && (
+          <div className="mt-1.5 flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-emerald-500/12 border border-emerald-500/30 text-[10px] text-emerald-400">
+            <span className="font-bold flex items-center gap-1 min-w-0 truncate">
+              <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-400" />
+              <span className="truncate">
+                USED{resolvedUsedByName ? ` · ${resolvedUsedByName}` : ''}
+              </span>
+            </span>
+            {resolvedUsedAt && (
+              <span className="font-mono text-[9.5px] text-emerald-300/90 shrink-0">
+                {formatDisplayDate(resolvedUsedAt)}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ============================================================
@@ -452,6 +524,32 @@ export function MotionKanbanCard({
           className="mt-2 pt-1.5 border-t border-[var(--border-secondary)] flex flex-wrap items-center gap-1"
           onClick={(e) => e.stopPropagation()}
         >
+          {/* Operator / Admin "USE" Action */}
+          {showOperatorUseAction && (
+            <button
+              type="button"
+              disabled={isMarkingUsed}
+              onClick={async (event) => {
+                event.stopPropagation();
+                if (!onOperatorMarkUsed || isMarkingUsed) return;
+                setIsMarkingUsed(true);
+                try {
+                  await onOperatorMarkUsed();
+                } catch (error) {
+                  const message = extractErrorMessage(error);
+                  window.alert(`Gagal menandai USED: ${message}`);
+                } finally {
+                  setIsMarkingUsed(false);
+                }
+              }}
+              className="text-[11px] py-1 px-2.5 rounded-md font-bold text-white bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] border border-emerald-500/40 shadow-xs disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-1 transition-all cursor-pointer"
+              title="Tandai motion sudah digunakan (USED) dan pindahkan ke Week sesuai tanggal request AE"
+            >
+              {isMarkingUsed ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />}
+              <span>{isMarkingUsed ? 'Menyimpan...' : 'USE'}</span>
+            </button>
+          )}
+
           {/* Edit Standalone */}
           {isLeadOrAdmin && isStandalone && (
             <button
@@ -532,6 +630,32 @@ export function MotionKanbanCard({
               title="Simpan motion task ini ke Approved Archive"
             >
               <Archive className="w-3 h-3" /> Archive
+            </button>
+          )}
+
+          {/* Undo Back to GD Mockup Pipeline (on QUEUED forwarded cards) */}
+          {showUndoToMockupAction && (
+            <button
+              type="button"
+              disabled={isUndoingToMockup}
+              onClick={async (event) => {
+                event.stopPropagation();
+                if (!onUndoToMockup || isUndoingToMockup) return;
+                setIsUndoingToMockup(true);
+                try {
+                  await onUndoToMockup(mt.id);
+                } catch (error) {
+                  const message = extractErrorMessage(error);
+                  window.alert(`Gagal mengembalikan ke GD Mockup: ${message}`);
+                } finally {
+                  setIsUndoingToMockup(false);
+                }
+              }}
+              className="btn-ghost text-[11px] py-1 px-2 ml-auto text-amber-400 hover:bg-amber-500/10 border border-amber-500/20 rounded-md font-medium disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-1 cursor-pointer"
+              title="Undo / kembalikan tiket ini ke GD Mockup Pipeline"
+            >
+              {isUndoingToMockup ? <Loader2 className="w-3 h-3 animate-spin" /> : <Undo2 className="w-3 h-3" />}
+              <span>{isUndoingToMockup ? 'Memproses...' : 'Undo ke Mockup'}</span>
             </button>
           )}
 

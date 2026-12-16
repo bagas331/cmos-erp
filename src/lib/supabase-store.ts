@@ -20,8 +20,16 @@ import { calculateBusinessDays, evaluateOperationalExcellence } from './sla-engi
 import { generateUUID, generateTaskCode, getCurrentYear, safeJsonParse, sanitizeUrl, sanitizeChatMessage, validateChatAttachment, sanitizeChatMediaUrl } from './utils';
 import { checkRateLimit } from './rate-limiter';
 import { canUserAccessTaskChat, canUserEditComment, canUserDeleteComment, getInvolvedUserIds } from './chat-auth';
-import { determineTaskPipeline, isMockupTask, canForwardToMotion } from './pipeline-router';
-import { computeArchivePeriod, canUserRestoreTask, qualifiesForAutoArchive, getTaskCompletionDate } from './archive-engine';
+import { determineTaskPipeline, isMockupTask, canForwardToMotion, canUserUndoMotionToMockup } from './pipeline-router';
+import {
+  computeArchivePeriod,
+  canUserRestoreTask,
+  qualifiesForAutoArchive,
+  getTaskCompletionDate,
+  canUserMarkAssetUsed,
+  isAssetMarkedUsed,
+  hasApprovedTaskRolledOverToWeekly
+} from './archive-engine';
 
 export { getInvolvedUserIds };
 import {
@@ -2437,31 +2445,69 @@ export async function updateTaskStatus(taskId: string, newStatus: DesignStatus, 
       console.warn(`User ${userId} does not have authority to approve design.`);
       return;
     }
-    // Idempotency: already approved
-    if (currentTask.status_design === 'DESIGN_APPROVED') return;
+    // Idempotency: already approved and not marked USED
+    if (currentTask.status_design === 'DESIGN_APPROVED' && !isAssetMarkedUsed(currentTask)) return;
   }
 
+  const timestamp = new Date().toISOString();
   const updates: any = {
     status_design: newStatus,
-    updated_at: new Date().toISOString()
+    updated_at: timestamp
   };
 
   const oldStatus = currentTask?.status_design;
+  const localTaskMeta = getLocalOperatorMetaMap()[`GRAPHIC_DESIGN:${taskId}`] || {};
+  const notesTaskMeta = extractOperatorMetaFromNotes(currentTask?.notes).meta;
+  const wasUsed = isAssetMarkedUsed({
+    operator_status: currentTask?.operator_status || localTaskMeta.operator_status || notesTaskMeta.operator_status,
+    used_at: currentTask?.used_at ?? localTaskMeta.used_at ?? notesTaskMeta.used_at ?? null
+  });
+  const shouldClearUsed = wasUsed && newStatus !== 'TASK_CLOSED';
 
   if (newStatus === 'DESIGN_SUBMITTED') {
-    updates.submitted_at = currentTask?.submitted_at || new Date().toISOString();
+    updates.submitted_at = currentTask?.submitted_at || timestamp;
     if (currentTask && !currentTask.submission_date) {
       const holidays = await getHolidays();
-      const submissionDate = new Date().toISOString().split('T')[0];
+      const submissionDate = timestamp.split('T')[0];
       const workingDays = calculateBusinessDays(currentTask.req_date, submissionDate, holidays);
       updates.submission_date = submissionDate;
       updates.sla_working_days = workingDays;
       updates.operational_excellence = workingDays !== null ? evaluateOperationalExcellence(workingDays) : null;
     }
-  } else if (newStatus === 'DESIGN_APPROVED' || newStatus === 'TASK_CLOSED') {
-    updates.approved_at = currentTask?.approved_at || new Date().toISOString();
+  } else if (newStatus === 'DESIGN_APPROVED') {
+    updates.approved_at = currentTask?.approved_at || timestamp;
+    if ((oldStatus === 'TASK_CLOSED' || wasUsed) && hasApprovedTaskRolledOverToWeekly(updates.approved_at)) {
+      updates.restored_at = timestamp;
+      updates.restored_by = userId;
+    } else {
+      updates.restored_at = null;
+      updates.restored_by = null;
+    }
+  } else if (newStatus === 'TASK_CLOSED') {
+    updates.approved_at = currentTask?.approved_at || timestamp;
+    updates.restored_at = null;
+    updates.restored_by = null;
   } else if (oldStatus === 'DESIGN_APPROVED' || oldStatus === 'TASK_CLOSED') {
     updates.approved_at = null;
+    updates.restored_at = null;
+    updates.restored_by = null;
+  }
+
+  const clearedOpMeta: PackedOperatorMeta = {
+    operator_status: 'READY',
+    operator_id: null,
+    used_at: null,
+    used_by: null,
+    usage_notes: null
+  };
+
+  if (shouldClearUsed) {
+    updates.operator_status = 'READY';
+    updates.operator_id = null;
+    updates.used_at = null;
+    updates.used_by = null;
+    updates.usage_notes = null;
+    updates.notes = packOperatorMetaIntoNotes(currentTask?.notes, clearedOpMeta);
   }
 
   let updateErr;
@@ -2472,15 +2518,20 @@ export async function updateTaskStatus(taskId: string, newStatus: DesignStatus, 
     updateErr = err;
   }
   if (updateErr && (updateErr.code === 'PGRST204' || updateErr.message?.includes('column'))) {
-    const { is_mockup, pipeline_type, submitted_at, ...safeUpdates } = updates;
+    const { is_mockup, pipeline_type, submitted_at, operator_status, used_at, used_by, usage_notes, restored_at, restored_by, ...safeUpdates } = updates;
     const { error: fbErr } = await supabase.from('tasks').update(safeUpdates).eq('id', taskId);
     if (fbErr) throw fbErr;
   } else if (updateErr) {
     throw updateErr;
   }
 
+  if (shouldClearUsed) {
+    saveLocalOperatorMeta('GRAPHIC_DESIGN', taskId, clearedOpMeta);
+  }
+
   invalidateStoreCache('tasks');
   invalidateStoreCache('motion_tasks');
+  invalidateStoreCache('tasks_with_relations');
   await addAuditLog('creative_tasks', taskId, 'STATUS_TRANSITION', userId, null, updates);
 
   localStore.updateTaskStatus(taskId, newStatus, userId);
@@ -2835,6 +2886,7 @@ async function forwardTaskToMotionInternal(taskId: string, performedBy: string):
     .insert([{
       task_id: currentTask.id,
       status_motion: 'QUEUED',
+      operator_status: 'READY',
       created_at: timestamp,
       updated_at: timestamp
     }])
@@ -4158,55 +4210,76 @@ export async function updateOperatorTaskStatus(
 ): Promise<void> {
   const timestamp = new Date().toISOString();
   const validOperatorId = operatorId && operatorId.trim() !== '' ? operatorId : null;
+  const actorId = userId || validOperatorId;
+
+  if (supabase && actorId) {
+    const { data: actor, error: actorError } = await supabase
+      .from('users')
+      .select('role_name')
+      .eq('id', actorId)
+      .maybeSingle();
+    if (actorError) throw actorError;
+    const effectiveRole = actor?.role_name || localStore.getUserById(actorId)?.role_name;
+    if (effectiveRole && !canUserMarkAssetUsed(effectiveRole)) {
+      throw new Error('Hanya Operator atau Admin yang dapat mengubah status pemakaian aset (USE / USED).');
+    }
+  } else if (actorId) {
+    const localActor = localStore.getUserById(actorId);
+    if (localActor && !canUserMarkAssetUsed(localActor.role_name)) {
+      throw new Error('Hanya Operator atau Admin yang dapat mengubah status pemakaian aset (USE / USED).');
+    }
+  }
+
   const resolvedUsedAt = operatorStatus === 'USED' ? (usedAt ? new Date(usedAt).toISOString() : timestamp) : null;
   const resolvedUsedBy = operatorStatus === 'USED' ? (validOperatorId || userId || null) : null;
   const resolvedUsageNotes = operatorStatus === 'USED' ? (notes || null) : null;
 
   const opMeta: PackedOperatorMeta = {
     operator_status: operatorStatus,
-    operator_id: validOperatorId,
+    operator_id: operatorStatus === 'READY' ? null : validOperatorId,
     used_at: resolvedUsedAt,
     used_by: resolvedUsedBy,
     usage_notes: resolvedUsageNotes
   };
 
-  saveLocalOperatorMeta(sourceType, id, opMeta);
-
-  invalidateStoreCache('tasks');
-  invalidateStoreCache('motion_tasks');
-  invalidateStoreCache('tasks_with_relations');
-
-  try {
-    localStore.updateOperatorTaskStatus(id, sourceType, operatorStatus, operatorId, notes, usedAt, userId);
-  } catch (lsErr) {
-    console.warn('localStore updateOperatorTaskStatus error:', lsErr);
-  }
-
   if (supabase) {
     if (sourceType === 'GRAPHIC_DESIGN') {
-      let packedNotes: string | undefined;
-      try {
-        const { data: currentTask } = await supabase.from('tasks').select('notes').eq('id', id).maybeSingle();
-        packedNotes = packOperatorMetaIntoNotes(currentTask?.notes, opMeta);
-      } catch {}
+      const { data: currentTask, error: taskLookupError } = await supabase
+        .from('tasks')
+        .select('id, status_design, approved_at, notes')
+        .eq('id', id)
+        .maybeSingle();
+      if (taskLookupError) throw taskLookupError;
+      if (!currentTask) throw new Error('Request desain tidak ditemukan.');
+      if (
+        operatorStatus === 'USED' &&
+        currentTask.status_design !== 'DESIGN_APPROVED' &&
+        currentTask.status_design !== 'TASK_CLOSED'
+      ) {
+        throw new Error('Hanya desain yang sudah berstatus Approve yang dapat ditandai USE (USED).');
+      }
+
+      const packedNotes = packOperatorMetaIntoNotes(currentTask.notes, opMeta);
 
       const payload: Record<string, any> = {
-        operator_id: validOperatorId,
+        operator_id: operatorStatus === 'READY' ? null : validOperatorId,
         operator_status: operatorStatus,
+        notes: packedNotes,
         updated_at: timestamp
       };
-      if (packedNotes !== undefined) {
-        payload.notes = packedNotes;
-      }
 
       if (operatorStatus === 'USED') {
         payload.used_at = resolvedUsedAt;
         payload.used_by = resolvedUsedBy;
         payload.usage_notes = resolvedUsageNotes;
         payload.status_design = 'TASK_CLOSED';
+        if (!currentTask.approved_at) {
+          payload.approved_at = timestamp;
+        }
       } else if (operatorStatus === 'READY') {
         payload.status_design = 'DESIGN_APPROVED';
         payload.used_at = null;
+        payload.used_by = null;
         payload.usage_notes = null;
       }
 
@@ -4226,18 +4299,19 @@ export async function updateOperatorTaskStatus(
       )) {
         // Fallback for missing new columns (persists via packedNotes)
         const fallbackPayload: Record<string, any> = {
-          operator_id: validOperatorId,
+          operator_id: operatorStatus === 'READY' ? null : validOperatorId,
+          notes: packedNotes,
           updated_at: timestamp
         };
-        if (packedNotes !== undefined) {
-          fallbackPayload.notes = packedNotes;
-        }
         if (operatorStatus === 'USED') {
           fallbackPayload.status_design = 'TASK_CLOSED';
         } else if (operatorStatus === 'READY') {
           fallbackPayload.status_design = 'DESIGN_APPROVED';
         }
-        await supabase.from('tasks').update(fallbackPayload).eq('id', id);
+        const { error: fallbackErr } = await supabase.from('tasks').update(fallbackPayload).eq('id', id);
+        if (fallbackErr) throw fallbackErr;
+      } else if (updateErr) {
+        throw updateErr;
       }
 
       if (userId) {
@@ -4246,29 +4320,42 @@ export async function updateOperatorTaskStatus(
         } catch {}
       }
     } else {
-      let packedNotes: string | undefined;
-      try {
-        const { data: currentMotion } = await supabase.from('motion_tasks').select('notes').eq('id', id).maybeSingle();
-        packedNotes = packOperatorMetaIntoNotes(currentMotion?.notes, opMeta);
-      } catch {}
+      const { data: currentMotion, error: motionLookupError } = await supabase
+        .from('motion_tasks')
+        .select('id, status_motion, approved_at, notes')
+        .eq('id', id)
+        .maybeSingle();
+      if (motionLookupError) throw motionLookupError;
+      if (!currentMotion) throw new Error('Motion task tidak ditemukan.');
+      if (
+        operatorStatus === 'USED' &&
+        currentMotion.status_motion !== 'APPROVED' &&
+        currentMotion.status_motion !== 'COMPLETED'
+      ) {
+        throw new Error('Hanya motion yang sudah berstatus Approved yang dapat ditandai USE (USED).');
+      }
+
+      const packedNotes = packOperatorMetaIntoNotes(currentMotion.notes, opMeta);
 
       const payload: Record<string, any> = {
-        operator_id: validOperatorId,
+        operator_id: operatorStatus === 'READY' ? null : validOperatorId,
         operator_status: operatorStatus,
+        notes: packedNotes,
         updated_at: timestamp
       };
-      if (packedNotes !== undefined) {
-        payload.notes = packedNotes;
-      }
 
       if (operatorStatus === 'USED') {
         payload.used_at = resolvedUsedAt;
         payload.used_by = resolvedUsedBy;
         payload.usage_notes = resolvedUsageNotes;
         payload.status_motion = 'COMPLETED';
+        if (!currentMotion.approved_at) {
+          payload.approved_at = timestamp;
+        }
       } else if (operatorStatus === 'READY') {
         payload.status_motion = 'APPROVED';
         payload.used_at = null;
+        payload.used_by = null;
         payload.usage_notes = null;
       }
 
@@ -4288,33 +4375,18 @@ export async function updateOperatorTaskStatus(
       )) {
         // Fallback for missing new columns (persists via packedNotes)
         const fallbackPayload: Record<string, any> = {
+          notes: packedNotes,
           updated_at: timestamp
         };
-        if (packedNotes !== undefined) {
-          fallbackPayload.notes = packedNotes;
-        }
         if (operatorStatus === 'USED') {
           fallbackPayload.status_motion = 'COMPLETED';
         } else if (operatorStatus === 'READY') {
           fallbackPayload.status_motion = 'APPROVED';
         }
-        await supabase.from('motion_tasks').update(fallbackPayload).eq('id', id);
-      }
-
-      // If motion has task_id and status is USED, also update parent task
-      if (operatorStatus === 'USED') {
-        try {
-          const { data: mt } = await supabase.from('motion_tasks').select('task_id').eq('id', id).single();
-          if (mt?.task_id) {
-            await supabase.from('tasks').update({
-              operator_id: validOperatorId,
-              status_design: 'TASK_CLOSED',
-              updated_at: timestamp
-            }).eq('id', mt.task_id);
-          }
-        } catch (mErr) {
-          console.warn('Could not update parent task for motion task:', mErr);
-        }
+        const { error: fallbackErr } = await supabase.from('motion_tasks').update(fallbackPayload).eq('id', id);
+        if (fallbackErr) throw fallbackErr;
+      } else if (updateErr) {
+        throw updateErr;
       }
 
       if (userId) {
@@ -4323,6 +4395,14 @@ export async function updateOperatorTaskStatus(
         } catch {}
       }
     }
+  }
+
+  saveLocalOperatorMeta(sourceType, id, opMeta);
+
+  try {
+    localStore.updateOperatorTaskStatus(id, sourceType, operatorStatus, operatorId, notes, usedAt, userId);
+  } catch (lsErr) {
+    console.warn('localStore updateOperatorTaskStatus error:', lsErr);
   }
 
   invalidateStoreCache('tasks');
@@ -4343,21 +4423,21 @@ export async function getOperatorTaskItems(): Promise<OperatorTaskItem[]> {
 
   const items: OperatorTaskItem[] = [];
 
-  // 1. Graphic Design approved / closed tasks (including handed over / archived)
-  const approvedTasks = allTasks.filter(t => 
-    t.status_design === 'DESIGN_APPROVED' || 
-    t.status_design === 'TASK_CLOSED' || 
-    Boolean(t.operator_id) || 
-    Boolean((t as any).operator_status)
-  );
+  // 1. Graphic Design approved/closed tasks strictly from GD_MOCKUP & GD_NON_MOCKUP (exclude STRATEGIC & unapproved)
+  const approvedTasks = allTasks.filter(t => {
+    const pipeline = determineTaskPipeline(t);
+    if (pipeline !== 'GD_MOCKUP' && pipeline !== 'GD_NON_MOCKUP') return false;
+    return t.status_design === 'DESIGN_APPROVED' || t.status_design === 'TASK_CLOSED';
+  });
 
   for (const t of approvedTasks) {
+    const pipeline = determineTaskPipeline(t) as 'GD_MOCKUP' | 'GD_NON_MOCKUP';
     const rawStatus = (t as any).operator_status;
     let operatorStatus: OperatorTaskStatus = 'READY';
-    if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
-      operatorStatus = rawStatus;
-    } else if (t.used_at || t.used_by) {
+    if (isAssetMarkedUsed(t)) {
       operatorStatus = 'USED';
+    } else if (rawStatus === 'IN_USE') {
+      operatorStatus = 'IN_USE';
     }
 
     const operatorName = t.operator_id ? (userMap.get(t.operator_id) || t.operator_name || 'Operator') : null;
@@ -4373,7 +4453,7 @@ export async function getOperatorTaskItems(): Promise<OperatorTaskItem[]> {
       client_id: t.client_id || null,
       client_name: t.client_name || clientMap.get(t.client_id) || 'Unknown Brand',
       platform: t.platform || 'OTHER',
-      pipeline_type: t.pipeline_type || 'GD_MOCKUP',
+      pipeline_type: pipeline,
       content_type_name: t.content_type_name || null,
       due_date: t.due_date || null,
       studio: null,
@@ -4396,23 +4476,23 @@ export async function getOperatorTaskItems(): Promise<OperatorTaskItem[]> {
     });
   }
 
-  // 2. Motion tasks (approved, completed, or handed over)
-  const approvedMotions = allMotion.filter(mt => 
-    mt.status_motion === 'APPROVED' || 
-    mt.status_motion === 'COMPLETED' || 
-    Boolean(mt.operator_id) || 
-    Boolean((mt as any).operator_status)
+  // 2. Motion tasks (strictly APPROVED or COMPLETED; exclude unapproved QUEUED/IN_PROGRESS/SUBMITTED/REVISION)
+  const approvedMotions = allMotion.filter(mt =>
+    mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED'
   );
 
   for (const mt of approvedMotions) {
     const parentTask = mt.task_id ? allTasks.find(t => t.id === mt.task_id) : null;
+    if (parentTask && (parentTask.pipeline_type === 'GD_NON_MOCKUP' || parentTask.task_source === 'ECOMMERCE')) {
+      continue;
+    }
 
     const rawStatus = (mt as any).operator_status;
     let operatorStatus: OperatorTaskStatus = 'READY';
-    if (rawStatus === 'READY' || rawStatus === 'IN_USE' || rawStatus === 'USED') {
-      operatorStatus = rawStatus;
-    } else if (mt.used_at || mt.used_by) {
+    if (isAssetMarkedUsed(mt)) {
       operatorStatus = 'USED';
+    } else if (rawStatus === 'IN_USE') {
+      operatorStatus = 'IN_USE';
     }
 
     const operatorName = mt.operator_id ? (userMap.get(mt.operator_id) || 'Operator') : null;
@@ -4554,15 +4634,56 @@ export async function updateMotionStatus(motionTaskId: string, status: MotionSta
   }
   const { data: currentMotion } = await supabase.from('motion_tasks').select('*').eq('id', motionTaskId).single();
   const oldStatus = currentMotion?.status_motion;
+  const timestamp = new Date().toISOString();
+
+  const localMotionMeta = getLocalOperatorMetaMap()[`MOTION:${motionTaskId}`] || {};
+  const notesMotionMeta = extractOperatorMetaFromNotes(currentMotion?.notes).meta;
+  const wasUsed = isAssetMarkedUsed({
+    operator_status: currentMotion?.operator_status || localMotionMeta.operator_status || notesMotionMeta.operator_status,
+    used_at: currentMotion?.used_at ?? localMotionMeta.used_at ?? notesMotionMeta.used_at ?? null
+  });
+  const shouldClearUsed = wasUsed && status !== 'COMPLETED';
 
   const updatePayload: Record<string, any> = {
     status_motion: status,
-    updated_at: new Date().toISOString()
+    updated_at: timestamp
   };
-  if ((status === 'APPROVED' || status === 'COMPLETED') && !currentMotion?.approved_at) {
-    updatePayload.approved_at = new Date().toISOString();
-  } else if (status !== 'APPROVED' && status !== 'COMPLETED') {
+  if (status === 'APPROVED') {
+    updatePayload.approved_at = currentMotion?.approved_at || timestamp;
+    if ((oldStatus === 'COMPLETED' || wasUsed) && hasApprovedTaskRolledOverToWeekly(updatePayload.approved_at)) {
+      updatePayload.restored_at = timestamp;
+      updatePayload.restored_by = userId || null;
+    } else {
+      updatePayload.restored_at = null;
+      updatePayload.restored_by = null;
+    }
+  } else if (status === 'COMPLETED') {
+    if (!currentMotion?.approved_at) {
+      updatePayload.approved_at = timestamp;
+    }
+    updatePayload.restored_at = null;
+    updatePayload.restored_by = null;
+  } else {
     updatePayload.approved_at = null;
+    updatePayload.restored_at = null;
+    updatePayload.restored_by = null;
+  }
+
+  const clearedOpMeta: PackedOperatorMeta = {
+    operator_status: 'READY',
+    operator_id: null,
+    used_at: null,
+    used_by: null,
+    usage_notes: null
+  };
+
+  if (shouldClearUsed) {
+    updatePayload.operator_status = 'READY';
+    updatePayload.operator_id = null;
+    updatePayload.used_at = null;
+    updatePayload.used_by = null;
+    updatePayload.usage_notes = null;
+    updatePayload.notes = packOperatorMetaIntoNotes(currentMotion?.notes, clearedOpMeta);
   }
 
   let updateErr: any = null;
@@ -4574,7 +4695,7 @@ export async function updateMotionStatus(motionTaskId: string, status: MotionSta
   }
 
   if (updateErr && (updateErr.code === 'PGRST204' || updateErr.message?.includes('approved_at') || updateErr.message?.includes('column') || updateErr.details?.includes('column'))) {
-    const { approved_at, ...safePayload } = updatePayload;
+    const { approved_at, operator_status, used_at, used_by, usage_notes, restored_at, restored_by, ...safePayload } = updatePayload;
     const { error: fbErr } = await supabase.from('motion_tasks').update(safePayload).eq('id', motionTaskId);
     if (fbErr) {
       console.error('Supabase updateMotionStatus fallback error:', fbErr);
@@ -4583,6 +4704,10 @@ export async function updateMotionStatus(motionTaskId: string, status: MotionSta
   } else if (updateErr) {
     console.error('Supabase updateMotionStatus error:', updateErr);
     throw new Error(updateErr.message || updateErr.details || 'Gagal mengubah status motion');
+  }
+
+  if (shouldClearUsed) {
+    saveLocalOperatorMeta('MOTION', motionTaskId, clearedOpMeta);
   }
 
   try {
@@ -4594,7 +4719,14 @@ export async function updateMotionStatus(motionTaskId: string, status: MotionSta
 
   if (userId) {
     try {
-      await addAuditLog('motion_tasks', motionTaskId, 'STATUS_TRANSITION', userId, { status: oldStatus }, { status });
+      await addAuditLog(
+        'motion_tasks',
+        motionTaskId,
+        'STATUS_TRANSITION',
+        userId,
+        { status: oldStatus, ...(wasUsed ? { operator_status: 'USED' } : {}) },
+        { status, ...(shouldClearUsed ? { operator_status: 'READY' } : {}) }
+      );
     } catch {}
   }
 
@@ -4790,6 +4922,165 @@ export async function deleteMotionTask(motionTaskId: string, userId?: string): P
   }
   invalidateStoreCache('motion_tasks');
   invalidateStoreCache('tasks_with_relations');
+}
+
+export async function undoMotionToMockup(
+  motionTaskId: string,
+  performedBy: string
+): Promise<{ parentTaskId: string; taskCode: string; parentPreservedUsed: boolean }> {
+  if (!supabase) {
+    const res = localStore.undoMotionToMockup(motionTaskId, performedBy);
+    invalidateStoreCache('tasks');
+    invalidateStoreCache('tasks_with_relations');
+    invalidateStoreCache('motion_tasks');
+    return res;
+  }
+  const db = supabase;
+
+  const { data: currentMotion, error: motionError } = await db
+    .from('motion_tasks')
+    .select('*')
+    .eq('id', motionTaskId)
+    .maybeSingle();
+  if (motionError) throw motionError;
+  if (!currentMotion) {
+    throw new Error('Tiket motion tidak ditemukan.');
+  }
+  if (currentMotion.is_archived) {
+    throw new Error('Tiket motion yang sudah diarsipkan harus di-restore terlebih dahulu sebelum di-undo ke Mockup.');
+  }
+  if (!currentMotion.task_id) {
+    throw new Error('Tiket Motion standalone tidak berasal dari GD Mockup Pipeline sehingga tidak dapat di-undo ke Mockup.');
+  }
+
+  const [
+    { data: parentTask, error: parentError },
+    { data: actor, error: actorError }
+  ] = await Promise.all([
+    db.from('tasks').select('*').eq('id', currentMotion.task_id).maybeSingle(),
+    db.from('users').select('id, role_name').eq('id', performedBy).maybeSingle()
+  ]);
+  if (parentError) throw parentError;
+  if (actorError) throw actorError;
+  if (!parentTask) {
+    throw new Error('Tiket induk GD Mockup tidak ditemukan.');
+  }
+  if (determineTaskPipeline(parentTask) !== 'GD_MOCKUP') {
+    throw new Error('Tiket induk bukan berasal dari pipeline GD Mockup.');
+  }
+
+  const effectiveActor = actor || localStore.getUserById(performedBy);
+  if (!canUserUndoMotionToMockup(effectiveActor, { ...currentMotion, parentTask })) {
+    throw new Error('Anda tidak memiliki izin untuk mengembalikan tiket motion ini ke GD Mockup Pipeline.');
+  }
+
+  const unpackedParentMeta = extractOperatorMetaFromNotes(parentTask.notes).meta;
+  const parentPreservedUsed = isAssetMarkedUsed({
+    operator_status: parentTask.operator_status ?? unpackedParentMeta.operator_status,
+    used_at: parentTask.used_at ?? unpackedParentMeta.used_at,
+  });
+
+  const timestamp = new Date().toISOString();
+  const nextParentStatus = parentPreservedUsed ? parentTask.status_design : 'DESIGN_APPROVED';
+  const nextParentArchived = parentPreservedUsed ? Boolean(parentTask.is_archived) : false;
+
+  const parentRollbackSnapshot = {
+    motion_readiness: parentTask.motion_readiness,
+    status_design: parentTask.status_design,
+    is_archived: parentTask.is_archived,
+    updated_at: parentTask.updated_at,
+  };
+
+  // Step 1: Update parent GD Mockup task first so failure never leaves orphan data loss
+  const { error: parentUpdateError } = await db
+    .from('tasks')
+    .update({
+      motion_readiness: 'WAITING_ASSET_GD',
+      status_design: nextParentStatus,
+      is_archived: nextParentArchived,
+      updated_at: timestamp,
+    })
+    .eq('id', parentTask.id);
+  if (parentUpdateError) {
+    throw new Error(parentUpdateError.message || 'Gagal memperbarui status tiket GD Mockup.');
+  }
+
+  // Step 2: Clean up child motion comments/notifications and delete motion_tasks row
+  try {
+    try {
+      await db.from('task_comments').delete().eq('task_id', motionTaskId);
+    } catch {}
+    try {
+      await db.from('notifications').delete().or(`request_id.eq.${motionTaskId},task_id.eq.${motionTaskId}`);
+    } catch {}
+
+    const { error: deleteMotionError } = await db
+      .from('motion_tasks')
+      .delete()
+      .eq('id', motionTaskId);
+    if (deleteMotionError) {
+      throw deleteMotionError;
+    }
+  } catch (deleteErr: any) {
+    // Roll back parent GD Mockup task if motion deletion failed
+    try {
+      await db.from('tasks').update(parentRollbackSnapshot).eq('id', parentTask.id);
+    } catch (rollbackErr) {
+      console.error('Rollback parent GD Mockup task failed after undoMotionToMockup error:', rollbackErr);
+    }
+    throw new Error(deleteErr?.message || 'Gagal menghapus card dari Motion Pipeline.');
+  }
+
+  try {
+    localStore.undoMotionToMockup(motionTaskId, performedBy);
+  } catch (lsErr) {
+    console.warn('localStore.undoMotionToMockup sync fallback:', lsErr);
+  }
+
+  await addAuditLog(
+    'motion_tasks',
+    parentTask.task_code || motionTaskId,
+    'STATUS_TRANSITION',
+    performedBy,
+    {
+      motion_task_id: currentMotion.id,
+      status_motion: currentMotion.status_motion,
+      parent_status_design: parentTask.status_design,
+      parent_motion_readiness: parentTask.motion_readiness,
+    },
+    {
+      action: 'UNDO_TO_MOCKUP',
+      task_id: parentTask.id,
+      parent_status_design: nextParentStatus,
+      parent_motion_readiness: 'WAITING_ASSET_GD',
+      parent_preserved_used: parentPreservedUsed,
+    }
+  );
+
+  const recipientIds = new Set<string>();
+  if (parentTask.design_pic_id) recipientIds.add(parentTask.design_pic_id);
+  if (parentTask.created_by) recipientIds.add(parentTask.created_by);
+  recipientIds.delete(performedBy);
+
+  await sendNotificationsSafe(
+    Array.from(recipientIds),
+    'Dikembalikan ke GD Mockup Pipeline',
+    `Request ${parentTask.task_code || parentTask.id} (${parentTask.campaign_name || 'Request'}) di-undo dari Motion Pipeline kembali ke GD Mockup Pipeline.`,
+    'warning',
+    '/dashboard/tasks?pipeline=GD_MOCKUP',
+    parentTask.id,
+    performedBy
+  );
+
+  invalidateStoreCache('tasks');
+  invalidateStoreCache('tasks_with_relations');
+  invalidateStoreCache('motion_tasks');
+
+  return {
+    parentTaskId: parentTask.id,
+    taskCode: parentTask.task_code || parentTask.id,
+    parentPreservedUsed,
+  };
 }
 
 export async function autoArchiveCompletedTasks(referenceDate?: Date): Promise<{

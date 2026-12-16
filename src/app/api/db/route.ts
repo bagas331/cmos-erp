@@ -147,6 +147,32 @@ export async function POST(req: Request) {
         }
       }
 
+      // Operator asset usage ("USE" / USED) guard: only OPERATOR or ADMIN may mark tasks/motion_tasks as USED/IN_USE
+      if (
+        (payload.table === 'tasks' || payload.table === 'motion_tasks') &&
+        (payload.op === 'update' || payload.op === 'upsert') &&
+        payload.values
+      ) {
+        const isOperatorOrAdmin = user.role_name === 'OPERATOR' || user.role_name === 'ADMIN';
+        if (!isOperatorOrAdmin) {
+          const rows = Array.isArray(payload.values) ? payload.values : [payload.values];
+          const triesMarkUsed = rows.some((row) => {
+            if (!row || typeof row !== 'object') return false;
+            const opStatus = String(row.operator_status || '').toUpperCase();
+            if (opStatus === 'USED' || opStatus === 'IN_USE') return true;
+            if (typeof row.used_at === 'string' && row.used_at.trim() !== '') return true;
+            if (typeof row.used_by === 'string' && row.used_by.trim() !== '') return true;
+            return false;
+          });
+          if (triesMarkUsed) {
+            return NextResponse.json(
+              { data: null, error: { message: 'Forbidden: Hanya Operator atau Admin yang dapat menandai aset sebagai USED (USE).' } },
+              { status: 403 }
+            );
+          }
+        }
+      }
+
       // Prevent unguarded full-table UPDATE/DELETE for non-ADMIN users
       if (
         (payload.op === 'update' || payload.op === 'delete') &&

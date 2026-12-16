@@ -144,14 +144,15 @@ mockupWithRel = getTaskWithRelations(spawnedMockup.id)!;
 assert.strictEqual(mockupWithRel.motion_readiness, 'READY_TO_ANIMATE');
 assert.ok(mockupWithRel.motion_task, 'Motion subtask should exist');
 
-// CRITICAL ASSERTION: The mockup task MUST HIDE from GD_MOCKUP active board / Approve column!
+// CRITICAL ASSERTION: Un-used forwarded Mockup MUST STAY visible in GD_MOCKUP Approve column
+// so Operator can still click USE on the mockup card, while ALSO appearing in MOTION pipeline!
 mockupActiveBoard = filterTasksByPipeline([mockupWithRel], 'GD_MOCKUP');
 assert.strictEqual(
   mockupActiveBoard.length,
-  0,
-  'CRITICAL: Once forwarded to Motion, Mockup request MUST DISAPPEAR from GD_MOCKUP Approve column'
+  1,
+  'CRITICAL: Forwarded un-used Mockup request MUST REMAIN visible in GD_MOCKUP Approve column'
 );
-console.log('[PASS] Mockup request cleanly disappeared from GD_MOCKUP Approve column after forward to Motion');
+console.log('[PASS] Mockup request cleanly stayed in GD_MOCKUP Approve column after forward to Motion');
 
 // The task MUST appear in the destination MOTION pipeline!
 const motionBoardTasks = filterTasksByPipeline([mockupWithRel], 'MOTION');

@@ -15,7 +15,7 @@ import {
   Building2, FileType, X, CheckCheck, Search, Menu,
   MessageSquare, RefreshCw, AlertTriangle, CheckCircle2,
   PanelLeftClose, PanelLeftOpen, Compass, Layers, ShoppingBag,
-  CalendarDays, TrendingUp, ShieldCheck, Plus, Timer, Sparkles
+  CalendarDays, TrendingUp, ShieldCheck, Plus, Timer, Sparkles, MonitorCheck
 } from 'lucide-react';
 import { formatRelativeTime } from '@/lib/utils';
 import { ThemeToggle } from '@/components/theme-toggle';
@@ -45,6 +45,7 @@ const NAV_SECTIONS: NavSectionConfig[] = [
       { href: '/dashboard/tasks?pipeline=GD_MOCKUP', label: 'GD Mockup Pipeline', icon: Layers, roles: ALL_TEAM_ROLES },
       { href: '/dashboard/tasks?pipeline=GD_NON_MOCKUP', label: 'GD E-Commerce Pipeline', icon: ShoppingBag, roles: ALL_TEAM_ROLES },
       { href: '/dashboard/motion', label: 'Motion Pipeline', icon: Film, roles: ALL_TEAM_ROLES },
+      { href: '/dashboard/operator', label: 'Operator Monitoring', icon: MonitorCheck, roles: ['ADMIN', 'OPERATOR'] },
       { href: '/dashboard/ai-assistant', label: 'AI Assistant', icon: Sparkles, roles: ALL_TEAM_ROLES },
     ],
   },
@@ -115,6 +116,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     const targetPipeline = searchParams?.get('pipeline') || 'GD_MOCKUP';
     if (pathname === '/dashboard/motion') {
       router.push(q ? `/dashboard/motion?q=${encodeURIComponent(q)}` : '/dashboard/motion');
+    } else if (pathname === '/dashboard/operator') {
+      router.push(q ? `/dashboard/operator?q=${encodeURIComponent(q)}` : '/dashboard/operator');
     } else {
       router.push(q ? `/dashboard/tasks?pipeline=${targetPipeline}&q=${encodeURIComponent(q)}` : `/dashboard/tasks?pipeline=${targetPipeline}`);
     }

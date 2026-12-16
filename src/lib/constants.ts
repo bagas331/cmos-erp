@@ -218,13 +218,23 @@ export const STRATEGIC_KANBAN_COLUMNS: { status: StrategicKanbanStatus; label: s
   { status: 'STRAT_REVISION', label: 'Revision', color: '#f59e0b' },
 ];
 
-export const GD_MOCKUP_KANBAN_COLUMNS: { status: DesignStatus; label: string; color: string }[] = [
+export const GD_MOCKUP_KANBAN_COLUMNS: {
+  status: DesignStatus | WeekPartitionKey | string;
+  label: string;
+  color: string;
+  isWeekly?: boolean;
+  dateRange?: string;
+}[] = [
   { status: 'DESIGN_UNASSIGNED', label: 'Unassigned', color: '#f97316' },
   { status: 'DESIGN_ASSIGNED', label: 'Assigned', color: '#3b82f6' },
   { status: 'DESIGN_IN_PROGRESS', label: 'In Progress', color: '#06b6d4' },
   { status: 'DESIGN_SUBMITTED', label: 'Submitted', color: '#10b981' },
   { status: 'DESIGN_REVISION', label: 'Revision', color: '#f59e0b' },
   { status: 'DESIGN_APPROVED', label: 'Approve', color: '#22c55e' },
+  { status: 'W1', label: 'Week 1 (Tgl 1 - 7)', color: '#a855f7', isWeekly: true, dateRange: 'Tgl 1 - 7' },
+  { status: 'W2', label: 'Week 2 (Tgl 8 - 14)', color: '#8b5cf6', isWeekly: true, dateRange: 'Tgl 8 - 14' },
+  { status: 'W3', label: 'Week 3 (Tgl 15 - 21)', color: '#6366f1', isWeekly: true, dateRange: 'Tgl 15 - 21' },
+  { status: 'W4', label: 'Week 4 (Tgl 22 - Akhir)', color: '#ec4899', isWeekly: true, dateRange: 'Tgl 22 - Akhir' },
 ];
 
 export const GD_NON_MOCKUP_KANBAN_COLUMNS: {

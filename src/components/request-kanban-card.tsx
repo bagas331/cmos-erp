@@ -8,6 +8,7 @@ import {
   User,
   CheckCircle2,
   RotateCcw,
+  Undo2,
   Play,
   Presentation,
   Film,
@@ -31,7 +32,7 @@ import {
   OperatorTaskStatus
 } from '@/lib/types';
 import { getDesignProductionTracking } from '@/lib/productivity-engine';
-import { canUserRestoreTask } from '@/lib/archive-engine';
+import { canUserRestoreTask, canUserMarkAssetUsed, isAssetMarkedUsed } from '@/lib/archive-engine';
 import {
   formatDisplayDate,
   formatDisplayDateTime,
@@ -46,6 +47,7 @@ import {
 } from '@/lib/utils';
 import {
   STRAT_STATUS_LABELS,
+  MOTION_STATUS_LABELS,
   EXCELLENCE_COLORS,
   DIFFICULTY_COLORS,
   DIFFICULTY_LABELS
@@ -74,6 +76,7 @@ export interface RequestKanbanCardProps {
   onHandoverToGD?: (taskId: string) => void;
   onHandoverToOperator?: (taskId: string) => void;
   onArchive?: (taskId: string) => void;
+  onUndo?: (taskId: string) => void | Promise<void>;
   onDelete?: (taskId: string, taskCode?: string, clientName?: string) => void;
   // Operator Pipeline props
   isOperatorPipeline?: boolean;
@@ -85,8 +88,8 @@ export interface RequestKanbanCardProps {
   canOperatorAct?: boolean;
   canOperatorRollback?: boolean;
   onOperatorStartUse?: () => void;
-  onOperatorMarkUsed?: () => void;
-  onOperatorRollback?: () => void;
+  onOperatorMarkUsed?: () => void | Promise<void>;
+  onOperatorRollback?: () => void | Promise<void>;
 }
 
 export function RequestKanbanCard({
@@ -111,6 +114,7 @@ export function RequestKanbanCard({
   onHandoverToGD,
   onHandoverToOperator,
   onArchive,
+  onUndo,
   onDelete,
   isOperatorPipeline = false,
   operatorStatus,
@@ -125,8 +129,16 @@ export function RequestKanbanCard({
   onOperatorRollback
 }: RequestKanbanCardProps) {
   const [isForwarding, setIsForwarding] = React.useState(false);
+  const [isMarkingUsed, setIsMarkingUsed] = React.useState(false);
   const canDelete = canUserDeleteTask(user, task);
   const isFinished = task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED';
+  const isUsedByOperator = isAssetMarkedUsed({
+    operator_status: operatorStatus ?? task.operator_status,
+    used_at: operatorUsedAt ?? task.used_at
+  });
+  const resolvedUsedAt = operatorUsedAt ?? task.used_at ?? null;
+  const resolvedUsedByName = operatorUsedByName || task.operator_name || null;
+  const canMarkUsed = canUserMarkAssetUsed(user?.role_name);
   const dueInfo = getDueDateSemanticStatus(task.due_date, isFinished);
   const priorityInfo = getPriorityDetails(task.priority, task.design_difficulty, dueInfo.isOverdue);
   const slaInfo = getSLAFormatted(task.sla_working_days, dueInfo.isOverdue, dueInfo.overdueDays);
@@ -162,7 +174,26 @@ export function RequestKanbanCard({
     )
   );
 
-  const showMotionAction = !isReadOnly && !isArchive && currentPipeline === 'GD_MOCKUP' && task.pipeline_type !== 'GD_NON_MOCKUP' && task.task_source !== 'ECOMMERCE' && task.status_design === 'DESIGN_APPROVED';
+  const showMotionAction =
+    !isReadOnly &&
+    !isArchive &&
+    currentPipeline === 'GD_MOCKUP' &&
+    task.pipeline_type !== 'GD_NON_MOCKUP' &&
+    task.task_source !== 'ECOMMERCE' &&
+    (task.status_design === 'DESIGN_APPROVED' || (task.status_design === 'TASK_CLOSED' && isUsedByOperator));
+
+  // Operator "Pakai" action: strictly for OPERATOR & ADMIN on approved cards in GD Mockup & E-Commerce
+  const isEligibleUsePipeline = currentPipeline === 'GD_MOCKUP' || currentPipeline === 'GD_NON_MOCKUP';
+  const isApprovedForUse = task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED';
+  const showOperatorUseAction =
+    !isOperatorPipeline &&
+    !isArchive &&
+    !task.is_archived &&
+    isEligibleUsePipeline &&
+    isApprovedForUse &&
+    !isUsedByOperator &&
+    canMarkUsed &&
+    Boolean(onOperatorMarkUsed);
 
   // Strategic actions: show in Strategic Pipeline while concept is active (PENDING, IN_PROGRESS, REVIEW, REVISION)
   const showStratActions = !isArchive && isStrategicTask && canUserActOnStrat && task.status_strat !== 'APPROVED';
@@ -180,7 +211,21 @@ export function RequestKanbanCard({
   const isLeadOrAdminOrRequester = Boolean(user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'DESIGNER', 'OPERATOR'].includes(user.role_name));
   const showEcommerceApprovedActions = !isOperatorPipeline && !isArchive && !task.is_archived && currentPipeline === 'GD_NON_MOCKUP' && (task.status_design === 'DESIGN_APPROVED' || task.status_design === 'TASK_CLOSED') && isLeadOrAdminOrRequester && (Boolean(onHandoverToOperator) || Boolean(onArchive));
 
-  const hasAnyActions = !isOperatorPipeline && (showMotionAction || showStratActions || showStrategicHandoverAction || showAssignDesignAction || showStartWorkAction || showEcommerceApprovedActions);
+  // Undo action for USED / TASK_CLOSED cards in Weekly (W1-W4): rolls back to Approve and clears USED status
+  const canUndoWeeklyStatus = Boolean(
+    user && ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)
+  );
+  const showWeeklyUndoAction =
+    !isOperatorPipeline &&
+    !isReadOnly &&
+    !isArchive &&
+    !task.is_archived &&
+    isEligibleUsePipeline &&
+    (isUsedByOperator || task.status_design === 'TASK_CLOSED') &&
+    canUndoWeeklyStatus &&
+    Boolean(onUndo);
+
+  const hasAnyActions = !isOperatorPipeline && (showOperatorUseAction || showWeeklyUndoAction || showMotionAction || showStratActions || showStrategicHandoverAction || showAssignDesignAction || showStartWorkAction || showEcommerceApprovedActions);
 
 
   return (
@@ -189,13 +234,19 @@ export function RequestKanbanCard({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onClick={onClick}
-      className={`kanban-card group transition-all select-none relative flex flex-col justify-between p-3 bg-[var(--bg-card)] rounded-lg border border-[var(--border-card)] ${
+      className={`kanban-card group transition-all select-none relative flex flex-col justify-between p-3 bg-[var(--bg-card)] rounded-lg border ${
+        !isOperatorPipeline && isUsedByOperator && !isBeingDragged
+          ? 'border-emerald-500/45 shadow-xs'
+          : 'border-[var(--border-card)]'
+      } ${
         !isArchive && dueInfo.isOverdue ? 'is-overdue' : ''
       } ${
         isMovable ? 'cursor-grab active:cursor-grabbing hover:border-[var(--border-strong)]' : 'cursor-pointer'
       } ${
         isBeingDragged
           ? 'opacity-40 scale-95 border-dashed border-2 border-[var(--accent-focus)] shadow-xl'
+          : !isOperatorPipeline && isUsedByOperator
+          ? 'hover:shadow-sm hover:border-emerald-400/70'
           : 'hover:shadow-sm hover:border-[var(--border-strong)]'
       }`}
     >
@@ -216,6 +267,16 @@ export function RequestKanbanCard({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {/* Green USED status badge when marked by Operator/Admin */}
+            {!isOperatorPipeline && isUsedByOperator && (
+              <span
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
+                title={`Status USED${resolvedUsedByName ? ` oleh ${resolvedUsedByName}` : ''}${resolvedUsedAt ? ` (${formatDisplayDateTime(resolvedUsedAt)})` : ''}`}
+              >
+                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                <span>USED</span>
+              </span>
+            )}
             {isArchive ? (
               <span className="badge status-approved">
                 <span className="badge-dot" />
@@ -510,6 +571,24 @@ export function RequestKanbanCard({
             )}
           </div>
         </div>
+        {/* ============================================================
+            OPERATOR USED STATUS STRIP (Green indicator on card)
+            ============================================================ */}
+        {!isOperatorPipeline && isUsedByOperator && (
+          <div className="mt-1.5 flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-emerald-500/12 border border-emerald-500/30 text-[10px] text-emerald-400">
+            <span className="font-bold flex items-center gap-1 min-w-0 truncate">
+              <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-400" />
+              <span className="truncate">
+                USED{resolvedUsedByName ? ` · ${resolvedUsedByName}` : ''}
+              </span>
+            </span>
+            {resolvedUsedAt && (
+              <span className="font-mono text-[9.5px] text-emerald-300/90 shrink-0">
+                {formatDisplayDate(resolvedUsedAt)}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ============================================================
@@ -520,11 +599,41 @@ export function RequestKanbanCard({
           className="mt-2 pt-1.5 border-t border-[var(--border-secondary)] flex flex-wrap items-center gap-1"
           onClick={(e) => e.stopPropagation()}
         >
+          {/* Operator / Admin "USE" Action */}
+          {showOperatorUseAction && (
+            <button
+              type="button"
+              disabled={isMarkingUsed}
+              onClick={async (event) => {
+                event.stopPropagation();
+                if (!onOperatorMarkUsed || isMarkingUsed) return;
+                setIsMarkingUsed(true);
+                try {
+                  await onOperatorMarkUsed();
+                } catch (error) {
+                  const message = extractErrorMessage(error);
+                  window.alert(`Gagal menandai USED: ${message}`);
+                } finally {
+                  setIsMarkingUsed(false);
+                }
+              }}
+              className="text-[11px] py-1 px-2.5 rounded-md font-bold text-white bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] border border-emerald-500/40 shadow-xs disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-1 transition-all cursor-pointer"
+              title="Tandai desain sudah digunakan (USED) dan pindahkan ke Week sesuai tanggal request AE"
+            >
+              {isMarkingUsed ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />}
+              <span>{isMarkingUsed ? 'Menyimpan...' : 'USE'}</span>
+            </button>
+          )}
+
           {/* Move to Motion */}
           {showMotionAction && (
             task.motion_task ? (
-              <span className="text-[11px] font-medium text-pink-400 flex items-center gap-1">
-                <Film className="w-3 h-3" /> Motion: {task.motion_task.status_motion}
+              <span
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold text-pink-400 bg-pink-500/10 border border-pink-500/25"
+                title={`Sudah diteruskan ke Motion Pipeline (Status: ${MOTION_STATUS_LABELS[task.motion_task.status_motion] || task.motion_task.status_motion})`}
+              >
+                <Film className="w-3 h-3 shrink-0" />
+                <span>Motion: {MOTION_STATUS_LABELS[task.motion_task.status_motion] || task.motion_task.status_motion}</span>
               </span>
             ) : (
               <button
@@ -718,6 +827,28 @@ export function RequestKanbanCard({
                 </button>
               )}
             </div>
+          )}
+
+          {/* Undo from Weekly (resets USED status & returns to Approve) */}
+          {showWeeklyUndoAction && (
+            <button
+              type="button"
+              onClick={async (e) => {
+                e.stopPropagation();
+                if (!onUndo) return;
+                try {
+                  await onUndo(task.id);
+                } catch (error) {
+                  const message = extractErrorMessage(error);
+                  window.alert(`Gagal melakukan undo: ${message}`);
+                }
+              }}
+              className="btn-ghost text-[11px] py-1 px-2 ml-auto text-rose-400 hover:bg-rose-500/10 flex items-center gap-1 font-medium cursor-pointer"
+              title="Undo ke Approve dan reset status USED"
+            >
+              <Undo2 className="w-3 h-3" />
+              <span>Undo</span>
+            </button>
           )}
         </div>
       )}

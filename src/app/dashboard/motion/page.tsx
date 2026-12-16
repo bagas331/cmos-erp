@@ -22,7 +22,9 @@ import {
   restoreMotionTask,
   archiveMotionTask,
   autoArchiveCompletedTasks,
-  updateMotionDueDate
+  updateMotionDueDate,
+  updateOperatorTaskStatus,
+  undoMotionToMockup
 } from '@/lib/supabase-store';
 import { TaskChatSection } from '@/components/task-chat-section';
 import { MotionKanbanCard } from '@/components/motion-kanban-card';
@@ -47,6 +49,7 @@ import {
   getWeekOfMonth,
   getISOWeekNumber,
   getWeekRangeLabel,
+  extractErrorMessage,
   canUserDeleteMotionTask
 } from '@/lib/utils';
 import { downloadCSV } from '@/lib/export';
@@ -64,8 +67,19 @@ import {
   TaskAttachment,
   AttachmentSection
 } from '@/lib/types';
-import { getDueWeekPartition, getWeeklyPartitionsForMonth, isTaskOverdue, canUserRestoreTask, hasApprovedTaskRolledOverToWeekly, qualifiesForAutoArchive } from '@/lib/archive-engine';
-import { validateStageTransition } from '@/lib/pipeline-router';
+import {
+  getDueWeekPartition,
+  getWeeklyPartitionsForMonth,
+  isTaskOverdue,
+  canUserRestoreTask,
+  qualifiesForAutoArchive,
+  canUserMarkAssetUsed,
+  isAssetMarkedUsed,
+  getApprovedCardKanbanBucket,
+  getCalendarWeekKey,
+  getMotionTaskAeDate
+} from '@/lib/archive-engine';
+import { validateStageTransition, canUserUndoMotionToMockup } from '@/lib/pipeline-router';
 import { ModalPortal } from '@/components/modal-portal';
 import { useAuth } from '@/lib/auth';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -188,6 +202,52 @@ function MotionPageContent() {
       setLoading(false);
     }
   }, []);
+
+  const [operatorNotice, setOperatorNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!operatorNotice) return;
+    const timer = window.setTimeout(() => setOperatorNotice(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [operatorNotice]);
+
+  const userNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    allUsers.forEach(u => map.set(u.id, u.full_name));
+    return map;
+  }, [allUsers]);
+
+  const handleMarkMotionUsed = useCallback(async (motionId: string) => {
+    if (!user || !canUserMarkAssetUsed(user.role_name)) {
+      window.alert('Hanya Operator atau Admin yang dapat menggunakan tombol USE.');
+      return;
+    }
+    const targetMotion = motionTasks.find(m => m.id === motionId);
+    await updateOperatorTaskStatus(motionId, 'MOTION', 'USED', user.id, undefined, undefined, user.id);
+    await refresh();
+    if (targetMotion) {
+      const aeDate = getMotionTaskAeDate(targetMotion);
+      const targetWeek = getCalendarWeekKey(aeDate);
+      const weekLabel = targetWeek.replace('W', 'Week ');
+      const code = targetMotion.parentTask?.task_code || targetMotion.id.substring(0, 8).toUpperCase();
+      setOperatorNotice(
+        `${code} ditandai USED dan dipindahkan ke ${weekLabel}${aeDate ? ` (Tgl AE: ${formatDisplayDate(aeDate)})` : ''}.`
+      );
+    }
+  }, [user, motionTasks, refresh]);
+
+  const handleRollbackMotionUsed = useCallback(async (motionId: string) => {
+    if (!user || !canUserMarkAssetUsed(user.role_name)) {
+      window.alert('Hanya Operator atau Admin yang dapat membatalkan status USED.');
+      return;
+    }
+    const targetMotion = motionTasks.find(m => m.id === motionId);
+    await updateOperatorTaskStatus(motionId, 'MOTION', 'READY', undefined, undefined, undefined, user.id);
+    await refresh();
+    if (targetMotion) {
+      const code = targetMotion.parentTask?.task_code || targetMotion.id.substring(0, 8).toUpperCase();
+      setOperatorNotice(`Status USED pada ${code} dibatalkan dan dikembalikan ke Approved.`);
+    }
+  }, [user, motionTasks, refresh]);
 
   // ===================== UNIFIED MODAL LIFECYCLE MANAGER =====================
   type MotionModalType = 'DETAIL' | 'ASSIGN' | 'CREATE' | 'EDIT' | 'SUBMIT' | 'REVISION' | 'HANDOVER';
@@ -357,6 +417,40 @@ function MotionPageContent() {
     setQuickFilter(nextFilter);
     updateUrlParams({ status: nextFilter });
   };
+
+  const handleUndoToMockup = useCallback(async (motionTaskId: string): Promise<boolean> => {
+    if (!user) return false;
+    const targetMotion = motionTasks.find(m => m.id === motionTaskId);
+    if (!targetMotion) return false;
+    if (!canUserUndoMotionToMockup(user, targetMotion)) {
+      window.alert('Anda tidak memiliki izin untuk mengembalikan tiket ini ke GD Mockup Pipeline.');
+      return false;
+    }
+
+    const code = targetMotion.parentTask?.task_code || targetMotion.id.substring(0, 10).toUpperCase();
+    const statusLabel = MOTION_STATUS_LABELS[targetMotion.status_motion] || targetMotion.status_motion;
+    const isQueued = targetMotion.status_motion === 'QUEUED';
+    const confirmMsg = isQueued
+      ? `Undo dan kembalikan ${code} ke GD Mockup Pipeline?\n\nCard ini akan dihapus dari Motion Pipeline dan tiket kembali siap diteruskan dari GD Mockup.`
+      : `Tiket ${code} saat ini berstatus "${statusLabel}"${isAssetMarkedUsed(targetMotion) ? ' (USED)' : ''}.\n\nYakin ingin undo dan mengembalikan ${code} ke GD Mockup Pipeline? Progress pada card Motion ini akan dihapus.`;
+
+    if (!window.confirm(confirmMsg)) return false;
+
+    try {
+      const result = await undoMotionToMockup(motionTaskId, user.id);
+      await refresh();
+      setOperatorNotice(
+        result.parentPreservedUsed
+          ? `${result.taskCode} di-undo kembali ke GD Mockup Pipeline (status USED pada Mockup tetap terjaga).`
+          : `${result.taskCode} berhasil di-undo kembali ke kolom Approve GD Mockup Pipeline.`
+      );
+      return true;
+    } catch (err: any) {
+      console.error('Gagal mengembalikan motion ke GD Mockup:', err);
+      window.alert(`Gagal mengembalikan ke GD Mockup: ${extractErrorMessage(err)}`);
+      return false;
+    }
+  }, [user, motionTasks, refresh]);
 
   const handleDeleteMotionTask = useCallback(async (motionTaskId: string, taskCode?: string, clientName?: string) => {
     if (!user) return;
@@ -802,12 +896,18 @@ function MotionPageContent() {
   const handleStatusChange = async (id: string, status: MotionStatus) => {
     if (!user) return;
     try {
+      const targetMotion = motionTasks.find(m => m.id === id);
+      const wasUsed = targetMotion ? isAssetMarkedUsed(targetMotion) : false;
       await updateMotionStatus(id, status, user.id);
       if (status === 'APPROVED' && quickFilter !== 'all') {
         setQuickFilter('all');
         updateUrlParams({ status: 'all' });
       }
       await refresh();
+      if (wasUsed && status !== 'COMPLETED' && targetMotion) {
+        const code = targetMotion.parentTask?.task_code || targetMotion.id.substring(0, 8).toUpperCase();
+        setOperatorNotice(`${code} di-undo ke ${MOTION_STATUS_LABELS[status] || status} dan status USED otomatis direset.`);
+      }
     } catch (err: any) {
       console.error('Error changing motion status:', err);
       alert(`Gagal mengubah status motion: ${err?.message || (typeof err === 'object' ? JSON.stringify(err) : String(err))}`);
@@ -828,10 +928,14 @@ function MotionPageContent() {
     const mt = motionTasks.find(t => t.id === mId);
     if (!mt) return;
 
-    // Weekly Column Drop: Reschedule due date to target week
+    // Weekly Column Drop: Reschedule due date to target week (non-USED approved cards only)
     if (['W1', 'W2', 'W3', 'W4'].includes(targetCol)) {
       if (!['ADMIN', 'TEAM_LEAD', 'MOTION_PIC', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name)) {
         alert('Hanya Admin, Team Lead, Requester, Strategic PIC, atau Motion Designer yang dapat mengubah jadwal mingguan.');
+        return;
+      }
+      if (isAssetMarkedUsed(mt)) {
+        alert('Card berstatus USED otomatis mengikuti kolom Week sesuai tanggal request AE.');
         return;
       }
       if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
@@ -857,7 +961,7 @@ function MotionPageContent() {
     }
 
     const targetStatus = targetCol as MotionStatus;
-    if (mt.status_motion === targetStatus) return;
+    if (mt.status_motion === targetStatus && !isAssetMarkedUsed(mt)) return;
 
     const stageCheck = validateStageTransition('MOTION', mt.status_motion, targetStatus, {
       hasPic: Boolean(mt.motion_pic_id),
@@ -889,6 +993,10 @@ function MotionPageContent() {
       } else if (targetStatus === 'SUBMITTED') {
         if (!['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && mt.motion_pic_id !== user.id) {
           alert('Hanya Motion Designer yang ditugaskan, Requester, Strategic PIC, atau Lead yang dapat men-submit hasil motion.');
+          return;
+        }
+        if (mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED') {
+          await handleStatusChange(mt.id, 'SUBMITTED');
           return;
         }
         setShowSubmitModal({ taskId: mt.id, targetAfterSubmit: null });
@@ -1061,32 +1169,10 @@ function MotionPageContent() {
       const isWeekly = Boolean(col.isWeekly);
       const colTasks = filteredMotionTasks.filter(mt => {
         if (isWeekly) {
-          // Hanya untuk request yang telah di-approve dan sudah berganti minggu sejak di-approve
-          if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
-            return false;
-          }
-          const approvalDateStr = mt.restored_at || mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
-          if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
-            return false;
-          }
-          const dateStr = mt.due_date || mt.parentTask?.due_date || mt.production_date || mt.period_end || mt.apply_date || mt.approved_at || mt.updated_at || mt.created_at;
-          if (!dateStr) return col.status === 'W1';
-          const d = new Date(dateStr);
-          if (isNaN(d.getTime())) return col.status === 'W1';
-          const day = d.getDate();
-          if (col.status === 'W1') return day >= 1 && day <= 7;
-          if (col.status === 'W2') return day >= 8 && day <= 14;
-          if (col.status === 'W3') return day >= 15 && day <= 21;
-          if (col.status === 'W4') return day >= 22;
-          return false;
+          return getApprovedCardKanbanBucket('MOTION', mt) === col.status;
         }
         if (col.status === 'APPROVED') {
-          // Stay in Approved column during the week of approval; move to W1-W4 once the week changes
-          if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
-            return false;
-          }
-          const approvalDateStr = mt.restored_at || mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
-          return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
+          return getApprovedCardKanbanBucket('MOTION', mt) === 'APPROVED';
         }
         return mt.status_motion === col.status;
       });
@@ -1357,6 +1443,34 @@ function MotionPageContent() {
             </div>
           </div>
 
+          {/* Operator / Workflow Action Notice (Visible across Kanban, Weekly & Table Views) */}
+          {operatorNotice && (
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500/12 border border-emerald-500/35 text-emerald-300 text-xs font-medium shadow-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="truncate">{operatorNotice}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {operatorNotice.includes('GD Mockup Pipeline') && (
+                  <Link
+                    href="/dashboard/tasks?pipeline=GD_MOCKUP"
+                    className="px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 font-semibold transition-colors whitespace-nowrap"
+                  >
+                    Buka GD Mockup &rarr;
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setOperatorNotice(null)}
+                  className="p-0.5 rounded hover:bg-emerald-500/20 text-emerald-300 cursor-pointer shrink-0"
+                  title="Tutup notifikasi"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* VIEW MODE 1: KANBAN BOARD VIEW */}
           {viewMode === 'kanban' && (
             <div className="space-y-2">
@@ -1389,32 +1503,10 @@ function MotionPageContent() {
                     const isWeekly = Boolean(col.isWeekly);
                     const colTasks = filteredMotionTasks.filter(mt => {
                       if (isWeekly) {
-                        // Hanya untuk request yang telah di-approve dan sudah berganti minggu sejak di-approve
-                        if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
-                          return false;
-                        }
-                        const approvalDateStr = mt.restored_at || mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
-                        if (!hasApprovedTaskRolledOverToWeekly(approvalDateStr)) {
-                          return false;
-                        }
-                        const dateStr = mt.due_date || mt.parentTask?.due_date || mt.production_date || mt.period_end || mt.apply_date || mt.approved_at || mt.updated_at || mt.created_at;
-                        if (!dateStr) return col.status === 'W1';
-                        const d = new Date(dateStr);
-                        if (isNaN(d.getTime())) return col.status === 'W1';
-                        const day = d.getDate();
-                        if (col.status === 'W1') return day >= 1 && day <= 7;
-                        if (col.status === 'W2') return day >= 8 && day <= 14;
-                        if (col.status === 'W3') return day >= 15 && day <= 21;
-                        if (col.status === 'W4') return day >= 22;
-                        return false;
+                        return getApprovedCardKanbanBucket('MOTION', mt) === col.status;
                       }
                       if (col.status === 'APPROVED') {
-                        // Stay in Approved column during the week of approval; move to W1-W4 once the week changes
-                        if (mt.status_motion !== 'APPROVED' && mt.status_motion !== 'COMPLETED') {
-                          return false;
-                        }
-                        const approvalDateStr = mt.restored_at || mt.approved_at || mt.apply_date || mt.updated_at || mt.created_at;
-                        return !hasApprovedTaskRolledOverToWeekly(approvalDateStr);
+                        return getApprovedCardKanbanBucket('MOTION', mt) === 'APPROVED';
                       }
                       return mt.status_motion === col.status;
                     });
@@ -1501,6 +1593,9 @@ function MotionPageContent() {
                                 onRevision={(id) => setShowRevisionModal(id)}
                                 onArchive={handleArchiveMotionTask}
                                 onUndo={(id, prevStatus) => handleStatusChange(id, prevStatus)}
+                                onUndoToMockup={handleUndoToMockup}
+                                operatorUsedByName={mt.used_by ? (userNameById.get(mt.used_by) || (mt.operator_id ? userNameById.get(mt.operator_id) : null)) : (mt.operator_id ? userNameById.get(mt.operator_id) : null)}
+                                onOperatorMarkUsed={() => handleMarkMotionUsed(mt.id)}
                                 onDelete={handleDeleteMotionTask}
                               />
                             );
@@ -1570,6 +1665,7 @@ function MotionPageContent() {
                             onSubmit={(id) => setShowSubmitModal(id)}
                             onRevision={(id) => setShowRevisionModal(id)}
                             onUndo={(id, prevStatus) => handleStatusChange(id, prevStatus)}
+                            onUndoToMockup={handleUndoToMockup}
                             onRestore={handleRestoreMotionTask}
                             onDelete={handleDeleteMotionTask}
                           />
@@ -1643,6 +1739,9 @@ function MotionPageContent() {
                                 onSubmit={(id) => setShowSubmitModal(id)}
                                 onRevision={(id) => setShowRevisionModal(id)}
                                 onUndo={(id, prevStatus) => handleStatusChange(id, prevStatus)}
+                                onUndoToMockup={handleUndoToMockup}
+                                operatorUsedByName={mt.used_by ? (userNameById.get(mt.used_by) || (mt.operator_id ? userNameById.get(mt.operator_id) : null)) : (mt.operator_id ? userNameById.get(mt.operator_id) : null)}
+                                onOperatorMarkUsed={() => handleMarkMotionUsed(mt.id)}
                                 onRestore={handleRestoreMotionTask}
                                 onDelete={handleDeleteMotionTask}
                               />
@@ -1761,9 +1860,16 @@ function MotionPageContent() {
                             </span>
                           </td>
                           <td>
-                            <span className={`badge ${MOTION_STATUS_COLORS[mt.status_motion]}`}>
-                              {MOTION_STATUS_LABELS[mt.status_motion]}
-                            </span>
+                            <div className="flex items-center gap-1 flex-wrap">
+                              <span className={`badge ${MOTION_STATUS_COLORS[mt.status_motion]}`}>
+                                {MOTION_STATUS_LABELS[mt.status_motion]}
+                              </span>
+                              {isAssetMarkedUsed(mt) && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                                  <CheckCircle2 className="w-2.5 h-2.5" /> USED
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td>
                             {mt.motion_revision_count > 0 ? (
@@ -1778,13 +1884,35 @@ function MotionPageContent() {
                             {mt.production_date ? formatDisplayDate(mt.production_date) : formatDisplayDate(mt.created_at)}
                           </td>
                           <td className="text-right" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              onClick={() => setShowDetail(mt)}
-                              className="btn-ghost p-1.5 rounded-lg text-blue-500 hover:bg-blue-500/10"
-                              title="Lihat Detail & Chat"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
+                            <div className="inline-flex items-center gap-1">
+                              {canUserMarkAssetUsed(user.role_name) && (mt.status_motion === 'APPROVED' || mt.status_motion === 'COMPLETED') && !isAssetMarkedUsed(mt) && !mt.is_archived && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkMotionUsed(mt.id)}
+                                  className="text-xs py-1 px-2 rounded-md font-bold text-white bg-emerald-600 hover:bg-emerald-500 inline-flex items-center gap-1 cursor-pointer"
+                                  title="Tandai USED dan pindahkan ke kolom Week sesuai tanggal AE"
+                                >
+                                  <CheckCircle2 className="w-3 h-3" /> USE
+                                </button>
+                              )}
+                              {!isReadOnly && canUserUndoMotionToMockup(user, mt) && mt.status_motion === 'QUEUED' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUndoToMockup(mt.id)}
+                                  className="text-xs py-1 px-2 rounded-md font-medium text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 inline-flex items-center gap-1 cursor-pointer"
+                                  title="Undo / kembalikan tiket ini ke GD Mockup Pipeline"
+                                >
+                                  <Undo2 className="w-3 h-3" /> Mockup
+                                </button>
+                              )}
+                              <button
+                                onClick={() => setShowDetail(mt)}
+                                className="btn-ghost p-1.5 rounded-lg text-blue-500 hover:bg-blue-500/10"
+                                title="Lihat Detail & Chat"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2488,6 +2616,9 @@ function MotionPageContent() {
               await handleStatusChange(showDetail.id, 'APPROVED');
               handleCloseAnyModal();
             }}
+            onMarkUsed={handleMarkMotionUsed}
+            onRollbackUsed={handleRollbackMotionUsed}
+            onUndoToMockup={handleUndoToMockup}
           />
         )}
 
@@ -2578,7 +2709,10 @@ function MotionDetailModal({
   onSubmit,
   onRevise,
   onEdit,
-  onApprove
+  onApprove,
+  onMarkUsed,
+  onRollbackUsed,
+  onUndoToMockup
 }: {
   motionTask: EnrichedMotionTask;
   user: UserType;
@@ -2593,13 +2727,26 @@ function MotionDetailModal({
   onRevise: () => void;
   onEdit: () => void;
   onApprove?: () => Promise<void> | void;
+  onMarkUsed?: (motionId: string) => Promise<void>;
+  onRollbackUsed?: (motionId: string) => Promise<void>;
+  onUndoToMockup?: (motionId: string) => Promise<boolean>;
 }) {
   const [commentCount, setCommentCount] = useState<number>(0);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
 
   const canEdit = ['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) || !motionTask.parentTask;
   const canDeleteMotion = canUserDeleteMotionTask(user, motionTask);
+  const canUndoToMockupModal = canUserUndoMotionToMockup(user, motionTask) && Boolean(onUndoToMockup);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isUpdatingUsed, setIsUpdatingUsed] = useState(false);
+  const [isUndoingToMockup, setIsUndoingToMockup] = useState(false);
+  const isUsedByOperator = isAssetMarkedUsed(motionTask);
+  const canMarkUsed = canUserMarkAssetUsed(user.role_name);
+  const usedByUserName = motionTask.used_by
+    ? (allUsers.find(u => u.id === motionTask.used_by)?.full_name || 'Operator')
+    : (motionTask.operator_id ? (allUsers.find(u => u.id === motionTask.operator_id)?.full_name || 'Operator') : null);
+  const aeDateForWeek = getMotionTaskAeDate(motionTask);
+  const aeWeekLabel = getCalendarWeekKey(aeDateForWeek).replace('W', 'Week ');
   const clientName = motionTask.parentTask?.client_name || allClients.find(c => c.id === motionTask.client_id)?.name || 'Unknown Client';
   const picUser = allUsers.find(u => u.id === motionTask.motion_pic_id);
 
@@ -2640,6 +2787,11 @@ function MotionDetailModal({
             <span className="badge text-[10px] py-0 px-2 bg-purple-500/20 text-purple-300 border-purple-500/30">
               {MOTION_DIFFICULTY_LABELS[motionTask.motion_difficulty]}
             </span>
+            {isUsedByOperator && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                <CheckCircle2 className="w-3 h-3" /> USED
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -2927,6 +3079,42 @@ function MotionDetailModal({
               )}
             </div>
 
+            {/* Operator USED Status Banner */}
+            {isUsedByOperator && (
+              <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/35 flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <span className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Status Operator: USED ({aeWeekLabel})
+                  </span>
+                  <p className="text-xs text-[var(--text-secondary)] m-0">
+                    Dipakai{usedByUserName ? ` oleh ${usedByUserName}` : ''}{motionTask.used_at ? ` pada ${formatDisplayDateTime(motionTask.used_at)}` : ''}.
+                    {aeDateForWeek ? ` Ditempatkan di ${aeWeekLabel} sesuai tanggal AE (${formatDisplayDate(aeDateForWeek)}).` : ''}
+                  </p>
+                </div>
+                {canMarkUsed && onRollbackUsed && (
+                  <button
+                    type="button"
+                    disabled={isUpdatingUsed}
+                    onClick={async () => {
+                      const code = motionTask.parentTask?.task_code || motionTask.id.substring(0, 8).toUpperCase();
+                      if (!window.confirm(`Batalkan status USED pada ${code} dan kembalikan ke Approved?`)) return;
+                      setIsUpdatingUsed(true);
+                      try {
+                        await onRollbackUsed(motionTask.id);
+                      } catch (err) {
+                        window.alert(`Gagal membatalkan status USED: ${extractErrorMessage(err)}`);
+                      } finally {
+                        setIsUpdatingUsed(false);
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-md text-[11px] font-semibold bg-[var(--bg-tertiary)] hover:bg-rose-500/15 text-[var(--text-secondary)] hover:text-rose-400 border border-[var(--border-primary)] hover:border-rose-500/30 inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Undo2 className="w-3 h-3" /> {isUpdatingUsed ? 'Memproses...' : 'Batalkan USED'}
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Motion Render Output Link Section */}
             {effectiveMotionLink && (
               <div className="p-3 rounded-lg bg-pink-500/5 border border-pink-500/20 flex flex-col gap-1.5">
@@ -3045,17 +3233,43 @@ function MotionDetailModal({
                 <Trash2 className="w-3 h-3" /> {isDeleting ? 'Deleting...' : 'Delete'}
               </button>
             )}
+            {/* UNDO BACK TO GD MOCKUP PIPELINE BUTTON */}
+            {canUndoToMockupModal && (
+              <button
+                type="button"
+                disabled={isUndoingToMockup}
+                onClick={async () => {
+                  if (!onUndoToMockup || isUndoingToMockup) return;
+                  setIsUndoingToMockup(true);
+                  try {
+                    const undone = await onUndoToMockup(motionTask.id);
+                    if (undone) onClose();
+                  } finally {
+                    setIsUndoingToMockup(false);
+                  }
+                }}
+                className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 transition-colors cursor-pointer disabled:opacity-50"
+                title="Undo / kembalikan tiket ini dari Motion Pipeline ke GD Mockup Pipeline"
+              >
+                {isUndoingToMockup ? <Loader2 className="w-3 h-3 animate-spin" /> : <Undo2 className="w-3 h-3" />}
+                <span>{isUndoingToMockup ? 'Memproses...' : 'Undo ke Mockup'}</span>
+              </button>
+            )}
             {/* ROLLBACK BUTTON */}
             {['ADMIN', 'TEAM_LEAD', 'REQUESTER', 'STRATEGIC_PIC', 'OPERATOR'].includes(user.role_name) && motionTask.status_motion !== 'QUEUED' && (
               <button 
                 onClick={async () => { 
                   let prevStatus: MotionStatus | null = null;
-                  switch (motionTask.status_motion) {
-                    case 'IN_PROGRESS': prevStatus = 'QUEUED'; break;
-                    case 'SUBMITTED': prevStatus = 'IN_PROGRESS'; break;
-                    case 'REVISION': prevStatus = 'SUBMITTED'; break;
-                    case 'APPROVED': prevStatus = 'SUBMITTED'; break;
-                    case 'COMPLETED': prevStatus = 'APPROVED'; break;
+                  if (isUsedByOperator && (motionTask.status_motion === 'COMPLETED' || motionTask.status_motion === 'APPROVED')) {
+                    prevStatus = 'APPROVED';
+                  } else {
+                    switch (motionTask.status_motion) {
+                      case 'IN_PROGRESS': prevStatus = 'QUEUED'; break;
+                      case 'SUBMITTED': prevStatus = 'IN_PROGRESS'; break;
+                      case 'REVISION': prevStatus = 'SUBMITTED'; break;
+                      case 'APPROVED': prevStatus = 'SUBMITTED'; break;
+                      case 'COMPLETED': prevStatus = 'APPROVED'; break;
+                    }
                   }
                   if (prevStatus) {
                     try {
@@ -3148,6 +3362,28 @@ function MotionDetailModal({
                   <CheckCircle2 className="w-3.5 h-3.5" /> Approve Motion
                 </button>
               </>
+            )}
+            {/* Operator / Admin "USE" Action in Motion Detail Modal */}
+            {canMarkUsed && !motionTask.is_archived && !isUsedByOperator && (motionTask.status_motion === 'APPROVED' || motionTask.status_motion === 'COMPLETED') && onMarkUsed && (
+              <button
+                type="button"
+                disabled={isUpdatingUsed}
+                onClick={async () => {
+                  setIsUpdatingUsed(true);
+                  try {
+                    await onMarkUsed(motionTask.id);
+                    onClose();
+                  } catch (err) {
+                    window.alert(`Gagal menandai USED: ${extractErrorMessage(err)}`);
+                  } finally {
+                    setIsUpdatingUsed(false);
+                  }
+                }}
+                className="h-8 px-3 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 border border-emerald-500/40 inline-flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-60"
+              >
+                {isUpdatingUsed ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                <span>{isUpdatingUsed ? 'Menyimpan...' : 'USE'}</span>
+              </button>
             )}
           </div>
         </div>
