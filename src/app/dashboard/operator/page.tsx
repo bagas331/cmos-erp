@@ -380,18 +380,18 @@ function OperatorMonitoringContent() {
   // Strict RBAC guard: Only OPERATOR and ADMIN may access this page
   if (!hasAccess) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 text-center space-y-4">
+      <div className="flex flex-col items-center justify-center py-16 text-center gap-4">
         <div className="p-3 rounded-2xl bg-red-500/10 text-red-500 border border-red-500/20">
           <ShieldAlert className="w-10 h-10" />
         </div>
-        <div className="space-y-1">
+        <div className="flex flex-col gap-1">
           <h2 className="text-lg font-bold text-[var(--text-primary)]">Akses Ditolak</h2>
           <p className="text-sm text-[var(--text-secondary)] max-w-md">
             Halaman Operator Monitoring hanya dapat diakses oleh pengguna dengan role{' '}
             <strong>Operator</strong> atau <strong>Administrator</strong>.
           </p>
         </div>
-        <Link href="/dashboard" className="btn-primary inline-flex items-center gap-2 mt-2">
+        <Link href="/dashboard" className="btn-primary inline-flex items-center gap-2">
           Kembali ke Dashboard
         </Link>
       </div>
@@ -399,12 +399,12 @@ function OperatorMonitoringContent() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col gap-5">
       {/* ============================================================
           HEADER BAR
           ============================================================ */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <div className="space-y-1">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex flex-col gap-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-xl font-bold text-[var(--text-primary)] tracking-tight m-0 flex items-center gap-2">
               <MonitorCheck className="w-5 h-5 text-emerald-400 shrink-0" />
@@ -422,7 +422,7 @@ function OperatorMonitoringContent() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
           {/* View Mode Switcher */}
           <div className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-primary)]">
             <button
@@ -474,9 +474,9 @@ function OperatorMonitoringContent() {
       </div>
 
       {/* ============================================================
-          SUMMARY KPI STRIP
+          SUMMARY KPI STRIP (Compact Single-Row Layout with Clean Spacing)
           ============================================================ */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {/* KPI 1: Total Approved */}
         <button
           type="button"
@@ -484,30 +484,30 @@ function OperatorMonitoringContent() {
             setPipelineFilter('ALL');
             setUsageFilter('ALL');
           }}
-          className={`text-left p-4 rounded-xl bg-[var(--bg-card)] border transition-colors cursor-pointer ${
+          className={`text-left px-3.5 py-3 rounded-xl bg-[var(--bg-card)] border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
             pipelineFilter === 'ALL' && usageFilter === 'ALL'
               ? 'border-[var(--accent-blue)]/60'
               : 'border-[var(--border-card)] hover:border-[var(--border-strong)]'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Total Approved
             </span>
-            <Layers className="w-4 h-4 text-[var(--accent-blue)]" />
+            <Layers className="w-3.5 h-3.5 text-[var(--accent-blue)] shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-[var(--text-primary)]">{stats.total}</span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-xl font-bold leading-none text-[var(--text-primary)]">{stats.total}</span>
             <span className="text-[11px] text-[var(--text-muted)]">
               {includeArchived ? 'termasuk arsip' : 'aset aktif'}
             </span>
           </div>
-          <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--text-secondary)] flex-wrap">
-            <span>Mockup: <strong>{stats.byPipeline.GD_MOCKUP.total}</strong></span>
+          <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] truncate">
+            <span>Mockup <strong>{stats.byPipeline.GD_MOCKUP.total}</strong></span>
             <span className="text-[var(--text-muted)]">·</span>
-            <span>E-Com: <strong>{stats.byPipeline.GD_NON_MOCKUP.total}</strong></span>
+            <span>E-Com <strong>{stats.byPipeline.GD_NON_MOCKUP.total}</strong></span>
             <span className="text-[var(--text-muted)]">·</span>
-            <span>Motion: <strong>{stats.byPipeline.MOTION.total}</strong></span>
+            <span>Motion <strong>{stats.byPipeline.MOTION.total}</strong></span>
           </div>
         </button>
 
@@ -518,25 +518,25 @@ function OperatorMonitoringContent() {
             setViewMode('table');
             setUsageFilter(usageFilter === 'UNUSED' ? 'ALL' : 'UNUSED');
           }}
-          className={`text-left p-4 rounded-xl bg-[var(--bg-card)] border transition-colors cursor-pointer ${
+          className={`text-left px-3.5 py-3 rounded-xl bg-[var(--bg-card)] border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
             usageFilter === 'UNUSED'
               ? 'border-amber-500/60 bg-amber-500/5'
               : 'border-[var(--border-card)] hover:border-amber-500/40'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-amber-400">
               Belum Dipakai
             </span>
-            <Clock className="w-4 h-4 text-amber-400" />
+            <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-[var(--text-primary)]">{stats.unused}</span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-xl font-bold leading-none text-[var(--text-primary)]">{stats.unused}</span>
             <span className="text-[11px] text-amber-400/90 font-medium">siap klik USE</span>
           </div>
-          <p className="mt-2 text-[11px] text-[var(--text-muted)] m-0">
-            Klik kartu ini untuk menyaring aset yang belum ditandai USED.
-          </p>
+          <span className="text-[11px] text-[var(--text-muted)] truncate">
+            {usageFilter === 'UNUSED' ? 'Filter aktif (klik untuk reset)' : 'Klik untuk filter belum dipakai'}
+          </span>
         </button>
 
         {/* KPI 3: Sudah Dipakai (USED) */}
@@ -546,23 +546,23 @@ function OperatorMonitoringContent() {
             setViewMode('table');
             setUsageFilter(usageFilter === 'USED' ? 'ALL' : 'USED');
           }}
-          className={`text-left p-4 rounded-xl bg-[var(--bg-card)] border transition-colors cursor-pointer ${
+          className={`text-left px-3.5 py-3 rounded-xl bg-[var(--bg-card)] border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
             usageFilter === 'USED'
               ? 'border-emerald-500/60 bg-emerald-500/5'
               : 'border-[var(--border-card)] hover:border-emerald-500/40'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-emerald-400">
               Sudah Dipakai (USED)
             </span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-[var(--text-primary)]">{stats.used}</span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-xl font-bold leading-none text-[var(--text-primary)]">{stats.used}</span>
             <span className="text-[11px] font-semibold text-emerald-400">{stats.adoptionPct}%</span>
           </div>
-          <div className="mt-2.5 w-full h-1.5 rounded-full bg-[var(--bg-tertiary)] overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-[var(--bg-tertiary)] overflow-hidden">
             <div
               className="h-full rounded-full bg-emerald-500 transition-all duration-300"
               style={{ width: `${stats.adoptionPct}%` }}
@@ -570,16 +570,22 @@ function OperatorMonitoringContent() {
           </div>
         </button>
 
-        {/* KPI 4: Pending Breakdown per Pipeline */}
-        <div className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-card)] flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Belum Dipakai per Pipeline
+        {/* KPI 4: Pending Breakdown per Pipeline (Compact 3-Chip Row) */}
+        <div className="px-3.5 py-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-card)] flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] truncate">
+              Pending per Pipeline
             </span>
+            <span className="text-[10px] text-[var(--text-muted)] font-mono shrink-0">belum / total</span>
           </div>
-          <div className="space-y-1.5">
-            {(['GD_MOCKUP', 'GD_NON_MOCKUP', 'MOTION'] as OperatorMonitoringPipeline[]).map((pipe) => {
-              const Icon = PIPELINE_ICONS[pipe];
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { key: 'GD_MOCKUP', shortLabel: 'Mockup' },
+                { key: 'GD_NON_MOCKUP', shortLabel: 'E-Com' },
+                { key: 'MOTION', shortLabel: 'Motion' },
+              ] as { key: OperatorMonitoringPipeline; shortLabel: string }[]
+            ).map(({ key: pipe, shortLabel }) => {
               const counts = stats.byPipeline[pipe];
               const isSelected = pipelineFilter === pipe;
               return (
@@ -587,19 +593,17 @@ function OperatorMonitoringContent() {
                   key={pipe}
                   type="button"
                   onClick={() => setPipelineFilter(isSelected ? 'ALL' : pipe)}
-                  className={`w-full flex items-center justify-between px-2 py-1 rounded-md text-xs border transition-colors cursor-pointer ${
+                  title={`${getOperatorItemPipelineLabel(pipe)}: ${counts.unused} belum dipakai dari ${counts.total} approved`}
+                  className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-lg border transition-colors cursor-pointer ${
                     isSelected
                       ? PIPELINE_BADGE_STYLES[pipe]
                       : 'bg-[var(--bg-secondary)]/60 border-[var(--border-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-1.5 font-medium truncate">
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{getOperatorItemPipelineLabel(pipe)}</span>
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold shrink-0">
+                  <span className="text-[10px] font-medium truncate max-w-full">{shortLabel}</span>
+                  <span className="font-mono text-[11px] font-semibold leading-tight">
                     <span className="text-amber-400">{counts.unused}</span>
-                    <span className="text-[var(--text-muted)]"> / {counts.total}</span>
+                    <span className="text-[var(--text-muted)]">/{counts.total}</span>
                   </span>
                 </button>
               );
@@ -655,11 +659,11 @@ function OperatorMonitoringContent() {
       {/* ============================================================
           FILTER TOOLBAR
           ============================================================ */}
-      <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-card)] space-y-3">
+      <div className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-card)] flex flex-col gap-3.5">
         {/* Row 1: Pipeline Tabs + Usage Filter Pills */}
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           {/* Pipeline Tabs */}
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             {(
               [
                 { key: 'ALL', label: 'Semua Pipeline', count: stats.total },
@@ -701,7 +705,7 @@ function OperatorMonitoringContent() {
 
           {/* Usage Status Pills (Table Mode) */}
           {viewMode === 'table' && (
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
               {(
                 [
                   { key: 'ALL', label: 'Semua Status', tone: 'neutral' },
@@ -736,21 +740,21 @@ function OperatorMonitoringContent() {
         </div>
 
         {/* Row 2: Search + Brand + Week + Archive Scope */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 flex-1 min-w-[220px] h-8 px-2.5 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-primary)] focus-within:border-[var(--accent-blue)] transition-colors">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari kode tiket, brand, campaign, PIC, atau AE..."
-              className="w-full h-8 pl-8 pr-8 rounded-lg text-xs bg-[var(--bg-secondary)] border border-[var(--border-primary)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-blue)]"
+              className="w-full h-full text-xs bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none border-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
                 title="Hapus pencarian"
               >
                 <X className="w-3.5 h-3.5" />
@@ -813,7 +817,7 @@ function OperatorMonitoringContent() {
           VIEW MODE 1: TABLE VIEW
           ============================================================ */}
       {viewMode === 'table' && (
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3.5">
           <div className="table-container">
             <table>
               <thead>
@@ -870,7 +874,7 @@ function OperatorMonitoringContent() {
                         className="cursor-pointer hover:bg-[var(--bg-tertiary)]/50 transition-colors"
                       >
                         <td>
-                          <div className="space-y-0.5 min-w-[180px]">
+                          <div className="flex flex-col gap-0.5 min-w-[180px]">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-mono text-xs font-bold text-[var(--text-primary)]">
                                 {item.task_code}
@@ -907,7 +911,7 @@ function OperatorMonitoringContent() {
                         </td>
 
                         <td>
-                          <div className="space-y-0.5 whitespace-nowrap">
+                          <div className="flex flex-col gap-1 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <span className="text-xs font-medium text-[var(--text-primary)]">
                                 {aeName}
@@ -924,7 +928,7 @@ function OperatorMonitoringContent() {
                         </td>
 
                         <td onClick={(e) => e.stopPropagation()}>
-                          <div className="space-y-1">
+                          <div className="flex flex-col gap-1">
                             <div className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1">
                               <UserIcon className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
                               <span className="truncate max-w-[130px]">
@@ -951,7 +955,7 @@ function OperatorMonitoringContent() {
 
                         <td>
                           {used ? (
-                            <div className="space-y-0.5">
+                            <div className="flex flex-col items-start gap-1">
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-500/18 text-emerald-400 border border-emerald-500/40">
                                 <CheckCircle2 className="w-3 h-3 shrink-0" />
                                 <span>USED</span>
@@ -967,7 +971,7 @@ function OperatorMonitoringContent() {
                               )}
                             </div>
                           ) : (
-                            <div className="space-y-0.5">
+                            <div className="flex flex-col items-start gap-1">
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/35">
                                 <Clock className="w-3 h-3 shrink-0" />
                                 <span>Belum Dipakai</span>
@@ -1109,14 +1113,14 @@ function OperatorMonitoringContent() {
               </span>
             </div>
 
-            <div className="p-3 space-y-2.5 max-h-[680px] overflow-y-auto custom-scrollbar">
+            <div className="p-3.5 flex flex-col gap-3 max-h-[680px] overflow-y-auto custom-scrollbar">
               {unusedBoardItems.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-                  <CheckCircle2 className="w-7 h-7 mx-auto mb-2 text-emerald-400/60" />
+                <div className="py-12 flex flex-col items-center gap-1.5 text-center text-xs text-[var(--text-muted)]">
+                  <CheckCircle2 className="w-7 h-7 text-emerald-400/60" />
                   <p className="font-semibold text-[var(--text-secondary)] m-0">
                     Semua aset Approved sudah dipakai
                   </p>
-                  <p className="mt-1 m-0">Tidak ada antrean aset yang belum ditandai USED.</p>
+                  <p className="m-0">Tidak ada antrean aset yang belum ditandai USED.</p>
                 </div>
               ) : (
                 unusedBoardItems.map((item) => (
@@ -1152,14 +1156,14 @@ function OperatorMonitoringContent() {
               </span>
             </div>
 
-            <div className="p-3 space-y-2.5 max-h-[680px] overflow-y-auto custom-scrollbar">
+            <div className="p-3.5 flex flex-col gap-3 max-h-[680px] overflow-y-auto custom-scrollbar">
               {usedBoardItems.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-                  <Clock className="w-7 h-7 mx-auto mb-2 opacity-40" />
+                <div className="py-12 flex flex-col items-center gap-1.5 text-center text-xs text-[var(--text-muted)]">
+                  <Clock className="w-7 h-7 opacity-40" />
                   <p className="font-semibold text-[var(--text-secondary)] m-0">
                     Belum ada aset berstatus USED
                   </p>
-                  <p className="mt-1 m-0">
+                  <p className="m-0">
                     Klik tombol <strong>USE</strong> pada kolom kiri untuk menandai aset terpakai.
                   </p>
                 </div>
@@ -1229,7 +1233,7 @@ function OperatorMonitoringCard({
   return (
     <div
       onClick={onInspect}
-      className={`p-3 rounded-lg bg-[var(--bg-secondary)]/60 border transition-colors cursor-pointer space-y-2 ${
+      className={`p-3.5 rounded-xl bg-[var(--bg-secondary)]/60 border transition-colors cursor-pointer flex flex-col gap-2.5 ${
         used
           ? 'border-emerald-500/40 hover:border-emerald-400/70'
           : 'border-[var(--border-primary)] hover:border-[var(--border-strong)]'
@@ -1263,14 +1267,14 @@ function OperatorMonitoringCard({
       </div>
 
       {/* Brand & Campaign */}
-      <div>
+      <div className="flex flex-col gap-0.5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-xs font-bold text-[var(--text-primary)] truncate m-0">
             {item.client_name}
           </h3>
           <span className="text-[10px] text-[var(--text-muted)] shrink-0">{item.platform}</span>
         </div>
-        <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5 m-0">
+        <p className="text-xs text-[var(--text-secondary)] truncate m-0">
           {item.campaign_name}
           {item.content_type_name ? ` · ${item.content_type_name}` : ''}
         </p>
@@ -1442,10 +1446,10 @@ function OperatorAssetDetailModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4 overflow-y-auto custom-scrollbar">
-          <div>
+        <div className="p-5 flex flex-col gap-4 overflow-y-auto custom-scrollbar">
+          <div className="flex flex-col gap-0.5">
             <h3 className="text-base font-bold text-[var(--text-primary)] m-0">{item.client_name}</h3>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5 m-0">
+            <p className="text-xs text-[var(--text-secondary)] m-0">
               {item.campaign_name}
               {item.content_type_name ? ` · ${item.content_type_name}` : ''}
             </p>
@@ -1525,7 +1529,7 @@ function OperatorAssetDetailModal({
 
           {/* Brief / Notes excerpt */}
           {cleanBriefNotes !== '' && (
-            <div className="p-3 rounded-xl bg-[var(--bg-secondary)]/60 border border-[var(--border-secondary)] space-y-1">
+            <div className="p-3 rounded-xl bg-[var(--bg-secondary)]/60 border border-[var(--border-secondary)] flex flex-col gap-1.5">
               <div className="text-[10px] uppercase font-bold text-[var(--text-muted)] flex items-center gap-1">
                 <FileText className="w-3 h-3" />
                 <span>Catatan Brief</span>
@@ -1538,7 +1542,7 @@ function OperatorAssetDetailModal({
 
           {/* Operator Usage Status / Notes Box */}
           {used ? (
-            <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
+            <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-xs font-bold text-emerald-400">
                 <span className="inline-flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4" />
@@ -1563,7 +1567,7 @@ function OperatorAssetDetailModal({
               )}
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="flex flex-col gap-2">
               <label
                 htmlFor="operator-usage-notes"
                 className="text-xs font-semibold text-[var(--text-primary)] block"
